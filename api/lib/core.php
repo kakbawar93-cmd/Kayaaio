@@ -3,7 +3,7 @@
 // Kaya POS & ERP 21 AIO — core: config, DB, helpers, auth, permissions
 declare(strict_types=1);
 
-const KAYA_VERSION = '21.6.0';
+const KAYA_VERSION = '21.7.0';
 date_default_timezone_set('Asia/Baghdad');
 
 function cfg(string $k, $def = null) {

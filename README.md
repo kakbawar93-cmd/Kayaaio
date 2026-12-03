@@ -141,6 +141,12 @@ Change them in **Admin → Roles** (permission matrix and max discount %).
 
 **21.1.1** — self-hosted fonts (no Google requests, fully offline), owner can **reset the demo company** (Admin → Companies) between client demos, exact IQD amount in the pay screen, gold items priced from the daily rate in the invoice editor, expired sessions cleaned on login, a revoked pass now shows the "access ended" screen.
 
+### 21.7.0
+- Business type chooser: after login the owner picks one business, several, or Kaya AIO (all); menus, POS categories ("My business"), product fields, POS and dashboard styles adapt. Demo visitors choose their own view per device without changing the shared demo. Change any time from the dashboard, user menu or Settings → Industries.
+- Industry hubs redesigned: hero with products and 30-day sales for the business, icon tool grid, translated entity names.
+- Fixed: reports (P&L, balance sheet, trial balance, sales) were being written into the sidebar logout button because both used id="out".
+- Fixed: offline cache now includes every module; job status in demo data.
+
 ### 21.6.0
 - Login text: "21+ business types". Stronger security: 10+ character password policy with strength meter and generator, owner password recovery with a new high-entropy setup key, weak-password warning, 12-character demo passwords, audit index for brute-force checks, gzip API responses.
 - Styles: 16 theme identities (5 new), 5 POS styles (Modern, Touch, Scan-first, List, Night) with left/right cart, 4 dashboard layouts (Executive, Analytics, Compact, Focus), first-run style wizard, company defaults in Settings → Look.
