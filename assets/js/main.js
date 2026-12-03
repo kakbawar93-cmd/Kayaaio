@@ -85,6 +85,7 @@ function installScreen() {
   const draw = () => {
     app.innerHTML = `<div class="install">${langPicker()}<div class="card pad"><div class="row">${brand()}</div><h2>${t('install_t')}</h2><p class="muted">${t('install_d')}</p>
     <form id="inst"><div class="grid-form">
+      <label class="fld" style="grid-column:1/-1"><span>🔑 ${t('setup_key')}</span><input name="setup_key" required dir="ltr" class="code-input" placeholder="KAYA-XXXXXXXX-XXXXXXXX" autocomplete="off"></label>
       <label class="fld"><span>${t('company_name')}</span><input name="company" required value="KayaPC"></label>
       <label class="fld"><span>${t('base_currency')}</span><select name="base"><option>IQD</option><option>USD</option><option>EUR</option><option>TRY</option></select></label>
       <label class="fld"><span>${t('your_name')}</span><input name="name" required></label>
@@ -97,7 +98,7 @@ function installScreen() {
     $$('.ind-pick').forEach(b => b.onclick = () => { picked.has(b.dataset.k) ? picked.delete(b.dataset.k) : picked.add(b.dataset.k); b.classList.toggle('on'); });
     $('#inst').onsubmit = async e => {
       e.preventDefault(); const f = e.target; const btn = $('button.lg', f); btn.disabled = true; btn.textContent = t('loading');
-      try { const r = await api('install', { company: f.company.value, base_currency: f.base.value, name: f.name.value, username: f.username.value, password: f.password.value, demo: f.demo.checked, industries: [...picked], lang: S.lang });
+      try { const r = await api('install', { setup_key: f.setup_key.value, company: f.company.value, base_currency: f.base.value, name: f.name.value, username: f.username.value, password: f.password.value, demo: f.demo.checked, industries: [...picked], lang: S.lang });
         S.token = r.token; localStorage.setItem('kaya_token', r.token); location.hash = '#/dash'; start(); }
       catch (er) { $('#ierr').textContent = errText(er); btn.disabled = false; btn.textContent = t('start'); }
     };

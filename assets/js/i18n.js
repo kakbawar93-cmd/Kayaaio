@@ -59,6 +59,7 @@ const D = {
   pass_banner: 'چوونەژوورەوەی کاتی — دەمێنێت|چوونا ژوور یا دەمکی — دمینیت|دخول مؤقت — يتبقى|Temporary access — ends in', pass_ended_t: 'ماوەی چوونەژوورەوەکەت تەواو بوو|دەمێ تە ب دویماهی هات|انتهت مدة دخولك|Your access has ended',
   pass_ended_d: 'بۆ بەردەوامبوون یان کڕینی سیستەم پەیوەندیمان پێوە بکە|بۆ بەردەوامبوونێ پەیوەندیێ ب مە بکە|للمتابعة أو الشراء تواصل معنا|To continue or buy the system, contact us',
   install_t: 'دامەزراندنی یەکەمجار|دامەزراندنا ئێکەم جار|الإعداد الأول|First-time setup', install_d: 'تەنها یەکجار دەردەکەوێت — دوای نوێکردنەوە هەرگیز دووبارە نابێتەوە.|تنێ ئێک جار دیار دبیت.|يظهر مرة واحدة فقط — لا يتكرر بعد التحديثات.|Shown only once — updates never ask again.',
+  setup_key: 'کلیلی دامەزراندن|کلیلا دامەزراندنێ|مفتاح الإعداد|Setup key', err_setup_key_invalid: 'کلیلی دامەزراندن هەڵەیە|کلیل خەلەتە|مفتاح الإعداد غير صحيح|Wrong setup key',
   company_name: 'ناوی کۆمپانیا|ناڤێ کۆمپانیێ|اسم الشركة|Company name', base_currency: 'دراوی بنەڕەت|دراڤێ بنەڕەت|العملة الأساسية|Base currency', your_name: 'ناوی تۆ|ناڤێ تە|اسمك|Your name',
   with_demo: 'کۆمپانیای نموونە دروست بکە (بۆ ڕاهێنان و دیمۆ)|کۆمپانیەکا نموونە چێکە|إنشاء شركة تجريبية|Create a sample demo company', start: 'دەستپێکردن|دەستپێکرن|ابدأ|Get started',
   choose_industries: 'جۆری کاروبار هەڵبژێرە|جۆرێ کارێ هەلبژێرە|اختر نوع النشاط|Choose your business types',

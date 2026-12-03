@@ -22,9 +22,12 @@ try {
     switch ($r) {
         // ---------- public ----------
         case 'status':
-            out(['installed' => installed(), 'version' => KAYA_VERSION, 'driver' => cfg('db_driver')]);
+            out(['installed' => installed(), 'version' => KAYA_VERSION, 'driver' => cfg('db_driver'), 'needs_key' => cfg('setup_key_hash', 'x') !== '']);
         case 'install':
             if (installed()) fail('already_installed', 409); // never re-asks for a first admin once users exist
+            // the public installer needs the setup key (only its SHA-256 is stored here) — override with 'setup_key_hash' in config.php or '' to disable
+            $kh = (string)cfg('setup_key_hash', 'c6542397bc04ec1e0a82a83b8214296b602e04f0f19f08f7eb1d8a08d9fcf05e');
+            if ($kh !== '' && !hash_equals($kh, hash('sha256', trim((string)($in['setup_key'] ?? ''))))) fail('setup_key_invalid', 403);
             $u = trim((string)($in['username'] ?? '')); $pw = (string)($in['password'] ?? '');
             if (strlen($u) < 3 || strlen($pw) < 8) fail('weak_credentials');
             db()->beginTransaction();
