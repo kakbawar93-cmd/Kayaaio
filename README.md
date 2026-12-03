@@ -1,0 +1,114 @@
+# Kaya POS & ERP 21 AIO — v21.1.1
+
+All-in-one POS + ERP for 22 business types, on one connected database.
+Kurdish Sorani, Kurdish Badini, Arabic and English, with full RTL and LTR support. Built by KayaPC (kayapc.org).
+
+---
+
+## 1. Install on Hostinger (about 5 minutes)
+
+1. **hPanel → Websites → your site → PHP configuration:** choose PHP **8.1 or newer**. Make sure `pdo_sqlite` is enabled (it is on by default). Use `pdo_mysql` if you want MySQL.
+2. **File Manager:** upload the zip into `public_html` (or a subdomain folder such as `aio.kayapc.org`) and extract it.
+3. Open the site. On the first visit, the **first-time setup** screen asks for the company name, base currency, business types and the owner account. You can also create a sample demo company there.
+4. That's it. The database is created automatically at `data/kaya.sqlite`. The `.htaccess` files block web access to it.
+
+### Updating later (no "create the first admin" again)
+- The setup screen appears **only while the users table is empty**. Updates never reset data. Migrations are idempotent (`CREATE … IF NOT EXISTS`).
+- To update, upload the new files over the old ones, but **never upload a `data/` folder or a `config.php`**. Your database stays in `data/`.
+- Safest option: move the database outside `public_html`. Copy `config.sample.php` to `config.php` and set `db_path` to `__DIR__ . '/../kaya-data/kaya.sqlite'`.
+
+### MySQL instead of SQLite (optional, for very large data)
+Create the database in hPanel. Copy `config.sample.php` to `config.php` and set:
+```php
+'db_driver' => 'mysql', 'db_host' => 'localhost', 'db_name' => 'u123_kaya', 'db_user' => 'u123_kaya', 'db_pass' => '…'
+```
+
+### Backups
+- **Admin → Backup** downloads a full JSON backup and can restore it (owner only).
+- Also turn on daily backups in hPanel, or copy `data/kaya.sqlite` with a cron job.
+
+---
+
+## 2. One-time / demo access (what you asked for)
+
+**Admin → One-time access** (`#/admin/passes`)
+- Create a code for a person, for **1h / 3h / 6h / 1 day / 3 days / 7 days**, or any number of minutes.
+- **The timer starts on first use** (optional). You can also set the number of uses, the role and the company. The default is the **demo company**, so your real data is never touched.
+- You get a code (`ABCDE-FGH23`), a link (`…/#/pass/ABCDE-FGH23`) and a **WhatsApp share** button.
+- The visitor uses the system fully, according to the role you chose. A copper banner shows a live countdown. When the time ends, they see a "your access has ended — contact KayaPC" screen with your WhatsApp.
+- **End now** kills the access immediately, enforced on the server on their next request. **+1h / +1d** extends it.
+- Every pass login and action is recorded in the audit trail, under the visitor's label.
+- Passes can never use the Owner role. Pass users cannot switch companies, change passwords or open user, role, pass or backup admin.
+
+---
+
+## 3. Architecture
+
+```
+index.html                 SPA shell (no build step — upload & run)
+assets/js/core.js          state, API client, i18n, formatting, tables, forms, modals, Code128 barcodes, charts
+assets/js/i18n.js          4 languages (Sorani · Badini · Arabic · English)
+assets/js/main.js          auth, install, shell, navigation, router, command palette (Ctrl+K), pass timer
+assets/js/pos.js           POS, payments, holds, tables/kitchen, shifts, receipts, offline queue
+assets/js/docs.js          documents: lists, editor, A4 print, void, convert, return
+assets/js/masters.js       master data, products, parties, stock, counts, labels, CRM, HR
+assets/js/finance.js       cash/banks, FX desk, COA, journal, ledger, P&L, BS, TB, aging, integrity
+assets/js/industry.js      22 industry packages, jobs/repairs board, KDS, gold desk, PC builder, parts finder
+assets/js/admin.js         passes, users, roles, sessions, audit, settings, companies, backup
+api/index.php              JSON API — every permission enforced server-side
+api/lib/core.php           DB (SQLite/MySQL via PDO), auth, sessions, RBAC, settings, records
+api/lib/engine.php         posting engine (stock + cash + parties + double-entry ledger in ONE transaction)
+api/lib/reports.php        TB, P&L, BS, stock, batches, aging, statements, sales analytics, integrity checks
+api/lib/schema.php         migrations + chart of accounts + first-run seeding
+sw.js                      service worker (offline app shell)
+```
+
+**Design rules followed:**
+- **One engine.** Every industry uses the same stock, ledger and party engine. Nothing is stored in a separate database.
+- **Every document posts in one DB transaction.** If anything fails (stock, credit limit, permission), nothing is saved.
+- **Double-entry always balances.** The engine refuses unbalanced entries. Reports are calculated from the ledger, so they always reconcile.
+- **Historical FX is preserved.** Every journal line stores its currency, foreign amount and rate. Foreign cash has positions with an average rate, and realized FX gains and losses are posted automatically.
+- **Costing:** weighted average, specific cost for serial and IMEI items, FEFO batch allocation, landed costs (freight and customs) spread by value.
+- **Offline:** POS sales get a `client_uuid` and are queued in the browser. On reconnect they sync, and the server ignores duplicates (unique index).
+- **Security:** bcrypt passwords, hashed session tokens, login and pass-code rate limits, RBAC per action, cost and salary fields stripped on the server, audit log on every write, `.htaccess` hardening.
+
+---
+
+## 4. Acceptance criteria (spec Part M) — status
+
+| # | Requirement | Status |
+|---|---|---|
+| 1 | Sale updates stock, customer balance, revenue, COGS, ledger | ✅ engine, tested |
+| 2 | Purchase updates inventory + finance (+ landed cost) | ✅ |
+| 3 | Payment updates customer balance + correct cashbox | ✅ |
+| 4 | Transfer moves stock without double counting (batches and serials kept) | ✅ |
+| 5 | Return reverses stock + financial effects | ✅ |
+| 6 | Currency + historical rate kept on every transaction | ✅ |
+| 7 | Permissions enforced on the server | ✅ cashier tests: price override, discount limit and report access denied |
+| 8 | Offline sync without duplicates | ✅ `client_uuid` idempotency, tested |
+| 9 | Reports reconcile with the GL | ✅ **Finance → Integrity check** (7 automatic checks) |
+| 10 | Profit uses actual inventory cost | ✅ moving average / serial specific cost |
+| 11 | Traceable audit for sensitive changes | ✅ |
+| 12 | Backups restorable | ✅ JSON export/restore (run a restore test before go-live) |
+| 13 | Each industry passes real workflow tests | ⚠️ core flows tested. Test each package with a real shop before you sell it |
+| 14 | Sorani correct in UI, PDF, prints | ✅ Vazirmatn, RTL receipts and A4 |
+| 15 | No disconnected modules | ✅ one engine |
+
+---
+
+## 5. Default roles
+Owner (`*`) · Branch manager · Accountant · Cashier (10% discount limit) · Warehouse · Demo access.
+Change them in **Admin → Roles** (permission matrix and max discount %).
+
+## 6. Keyboard (POS)
+`F2` search/scan · `F4` customer · `F8` hold · `F9` pay · `Enter` complete · `Ctrl+K` command palette everywhere.
+
+## 7. Before you sell it — honest checklist
+- Have a native speaker review the **Badini** text (`assets/js/i18n.js`, 2nd value of each line).
+- Payment providers (Qi Card, FIB, ZainCash, FastPay, AsiaPay) are set up as **cashboxes / wallets** for reconciliation. Live API capture needs merchant credentials from each provider.
+- WhatsApp sending uses `wa.me` links (free, no API). WhatsApp Business API automation needs a Meta business account.
+- Have a local accountant confirm the tax rates (default is 0%, configurable) and the chart of accounts.
+- Fonts (Vazirmatn, Plus Jakarta Sans) are self-hosted in `assets/fonts`, so the app makes no outside requests and works offline from the first visit.
+
+## 8. Changelog
+**21.1.1** — self-hosted fonts (no Google requests, fully offline), owner can **reset the demo company** (Admin → Companies) between client demos, exact IQD amount in the pay screen, gold items priced from the daily rate in the invoice editor, expired sessions cleaned on login, a revoked pass now shows the "access ended" screen.

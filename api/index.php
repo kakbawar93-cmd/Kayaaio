@@ -1,0 +1,379 @@
+<?php
+// Kaya POS & ERP 21 AIO — JSON API. Every permission is enforced here on the server.
+declare(strict_types=1);
+require __DIR__ . '/lib/core.php';
+require __DIR__ . '/lib/engine.php';
+require __DIR__ . '/lib/reports.php';
+require __DIR__ . '/lib/schema.php';
+
+header('Content-Type: application/json; charset=utf-8');
+header('X-Content-Type-Options: nosniff');
+header('Cache-Control: no-store');
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') exit;
+
+$r = (string)($_GET['r'] ?? '');
+$in = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
+$in = array_merge($_GET, $in);
+
+function out($data): void { echo json_encode(['ok' => true, 'data' => $data], JSON_UNESCAPED_UNICODE); exit; }
+
+try {
+    migrate();
+    switch ($r) {
+        // ---------- public ----------
+        case 'status':
+            out(['installed' => installed(), 'version' => KAYA_VERSION, 'driver' => cfg('db_driver')]);
+        case 'install':
+            if (installed()) fail('already_installed', 409); // never re-asks for a first admin once users exist
+            $u = trim((string)($in['username'] ?? '')); $pw = (string)($in['password'] ?? '');
+            if (strlen($u) < 3 || strlen($pw) < 8) fail('weak_credentials');
+            db()->beginTransaction();
+            seed_roles();
+            $inds = array_values(array_intersect((array)($in['industries'] ?? ['retail']), array_keys(INDUSTRIES))) ?: ['retail'];
+            $cid = create_company(trim((string)($in['company'] ?? 'KayaPC')) ?: 'KayaPC', (string)($in['base_currency'] ?? 'IQD'), false, $inds);
+            $demo = !empty($in['demo']) ? create_company('Kaya Demo / کۆمپانیای نموونە', 'IQD', true, array_keys(INDUSTRIES)) : null;
+            $uid = uid();
+            ins('users', ['id' => $uid, 'username' => $u, 'name' => trim((string)($in['name'] ?? $u)), 'pass_hash' => password_hash($pw, PASSWORD_DEFAULT), 'role_id' => 'owner',
+                'company_ids' => jd(array_values(array_filter([$cid, $demo]))), 'lang' => (string)($in['lang'] ?? 'ckb'), 'active' => 1, 'created_at' => now(), 'failed' => 0]);
+            try { if ($demo) seed_demo($demo, $uid); } catch (Throwable $e) { db()->rollBack(); throw $e; }
+            Ctx::$company = $cid; Ctx::$user = one('SELECT * FROM users WHERE id=?', [$uid]);
+            audit('install', 'system', '', ['company' => $cid]);
+            $sess = create_session(Ctx::$user, null, $cid);
+            db()->commit();
+            out($sess);
+        case 'login':
+            $u = one('SELECT * FROM users WHERE username=?', [trim((string)($in['username'] ?? ''))]);
+            $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+            $recent = (int)val("SELECT COUNT(*) FROM audit WHERE action='login_failed' AND ip=? AND at>?", [$ip, gmdate('Y-m-d H:i:s', time() - 600)]);
+            if ($recent >= 8) fail('too_many_attempts', 429);
+            if (!$u || !$u['active'] || !password_verify((string)($in['password'] ?? ''), $u['pass_hash']) || str_starts_with($u['username'], 'pass:')) {
+                audit('login_failed', 'user', (string)($in['username'] ?? '')); fail('login_invalid', 401);
+            }
+            q('UPDATE users SET last_login=?, failed=0 WHERE id=?', [now(), $u['id']]);
+            q('DELETE FROM sessions WHERE expires_at<?', [now()]);
+            Ctx::$user = $u; $sess = create_session($u); Ctx::$company = val('SELECT company_id FROM sessions WHERE token_hash=?', [hash('sha256', $sess['token'])]);
+            audit('login', 'user', $u['id']);
+            out($sess);
+        case 'pass_login':
+            $code = strtoupper(trim((string)($in['code'] ?? '')));
+            $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+            if ((int)val("SELECT COUNT(*) FROM audit WHERE action='pass_failed' AND ip=? AND at>?", [$ip, gmdate('Y-m-d H:i:s', time() - 600)]) >= 10) fail('too_many_attempts', 429);
+            $p = one('SELECT * FROM access_passes WHERE code=?', [$code]);
+            if (!$p || $p['revoked']) { audit('pass_failed', 'pass', $code); fail('pass_invalid', 401); }
+            if ($p['expires_at'] && $p['expires_at'] < now()) fail('pass_ended', 401);
+            if ((int)$p['uses'] >= (int)$p['max_uses']) fail('pass_used', 401);
+            if (!$p['expires_at'] || $p['start_on_use']) {
+                if (!$p['first_used_at']) { $exp = gmdate('Y-m-d H:i:s', time() + 60 * (int)$p['minutes']); q('UPDATE access_passes SET expires_at=?, first_used_at=? WHERE id=?', [$exp, now(), $p['id']]); $p['expires_at'] = $exp; }
+            }
+            if (!$p['user_id']) {
+                $uid = uid();
+                ins('users', ['id' => $uid, 'username' => 'pass:' . $p['code'], 'name' => '🎟 ' . ($p['label'] ?: $p['code']), 'pass_hash' => '!', 'role_id' => $p['role_id'],
+                    'company_ids' => jd([$p['company_id']]), 'lang' => 'ckb', 'active' => 1, 'created_at' => now(), 'failed' => 0]);
+                q('UPDATE access_passes SET user_id=? WHERE id=?', [$uid, $p['id']]); $p['user_id'] = $uid;
+            }
+            q('UPDATE access_passes SET uses=uses+1 WHERE id=?', [$p['id']]);
+            $u = one('SELECT * FROM users WHERE id=?', [$p['user_id']]);
+            Ctx::$user = $u; Ctx::$company = $p['company_id'];
+            audit('pass_login', 'pass', $p['id'], ['label' => $p['label']]);
+            out(create_session($u, $p, $p['company_id']));
+        case 'public_catalog':
+            $co = (string)($in['company'] ?? '');
+            Ctx::$company = $co;
+            if (!one('SELECT 1 FROM companies WHERE id=? AND active=1', [$co]) || empty(settings($co)['public_catalog'])) fail('catalog_disabled', 404);
+            $items = [];
+            foreach (rec_list('product') as $p) { if (empty($p['active']) || !empty($p['ingredient']) || !empty($p['hidden_online'])) continue;
+                $items[] = ['id' => $p['id'], 'name' => $p['name'], 'category' => $p['category'] ?? '', 'brand' => $p['brand'] ?? '', 'price' => (float)$p['price'], 'image' => $p['image'] ?? '', 'in_stock' => in_array($p['type'] ?? 'stock', ['service', 'recipe']) ? true : onhand($p['id']) > 0]; }
+            out(['company' => settings($co)['company_display'], 'currency' => base_cur(), 'items' => $items]);
+    }
+
+    // ---------- authenticated ----------
+    authenticate();
+    switch ($r) {
+        case 'logout':
+            q('DELETE FROM sessions WHERE token_hash=?', [Ctx::$session['token_hash']]); out(true);
+        case 'boot':
+            $companies = all('SELECT id, name, base_currency, is_demo FROM companies WHERE active=1 ORDER BY created_at');
+            $mine = jdec(Ctx::$user['company_ids']);
+            if (!in_array('*', Ctx::$perms, true)) $companies = array_values(array_filter($companies, fn($c) => in_array($c['id'], $mine, true)));
+            $rates = []; foreach (settings()['currencies'] as $c) { try { $rates[$c] = fx_rate($c); } catch (Throwable $e) { $rates[$c] = null; } }
+            $pass = Ctx::$session['pass_id'] ? one('SELECT label, expires_at FROM access_passes WHERE id=?', [Ctx::$session['pass_id']]) : null;
+            out(['user' => user_public(Ctx::$user), 'perms' => Ctx::$perms, 'max_discount' => Ctx::$maxDiscount, 'company' => cid(), 'companies' => $companies,
+                'settings' => settings(), 'branches' => rec_list('branch'), 'warehouses' => rec_list('warehouse'), 'cashboxes' => rec_list('cashbox'),
+                'accounts' => all('SELECT code, name, name_en, type, parent FROM accounts WHERE company_id=? ORDER BY code', [cid()]), 'rates' => $rates,
+                'session_expires' => Ctx::$session['expires_at'], 'server_time' => now(), 'pass' => $pass, 'version' => KAYA_VERSION,
+                'shift' => one("SELECT id, opened_at, opening FROM shifts WHERE company_id=? AND user_id=? AND status='open'", [cid(), Ctx::$user['id']])]);
+        case 'switch_company':
+            $c = (string)$in['company'];
+            if (!in_array('*', Ctx::$perms, true) && !in_array($c, jdec(Ctx::$user['company_ids']), true)) fail('permission_denied', 403);
+            if (Ctx::$session['pass_id']) fail('permission_denied', 403);
+            q('UPDATE sessions SET company_id=? WHERE token_hash=?', [$c, Ctx::$session['token_hash']]);
+            $k = 'lastco:' . Ctx::$user['id']; if (val('SELECT 1 FROM meta WHERE k=?', [$k])) q('UPDATE meta SET v=? WHERE k=?', [$c, $k]); else ins('meta', ['k' => $k, 'v' => $c]);
+            out(true);
+        case 'me_password':
+            if (Ctx::$session['pass_id']) fail('permission_denied', 403);
+            if (!password_verify((string)$in['old'], Ctx::$user['pass_hash']) || strlen((string)$in['new']) < 8) fail('password_invalid');
+            q('UPDATE users SET pass_hash=? WHERE id=?', [password_hash((string)$in['new'], PASSWORD_DEFAULT), Ctx::$user['id']]); audit('password_change', 'user', Ctx::$user['id']); out(true);
+
+        // ---------- master data ----------
+        case 'list':
+            $e = (string)$in['entity']; entity_ok($e); if (ENTITY_PERMS[$e][0]) need(ENTITY_PERMS[$e][0]);
+            $rows = array_map(fn($d) => scrub($e, $d), rec_list($e, (string)($in['q'] ?? '')));
+            if ($e === 'product' && !empty($in['with_stock'])) {
+                $q = []; foreach (all('SELECT product_id, SUM(qty) q FROM stock_moves WHERE company_id=?' . (!empty($in['warehouse_id']) ? ' AND warehouse_id=?' : '') . ' GROUP BY product_id', !empty($in['warehouse_id']) ? [cid(), $in['warehouse_id']] : [cid()]) as $x) $q[$x['product_id']] = (float)$x['q'];
+                foreach ($rows as &$row) $row['_stock'] = $q[$row['id']] ?? 0;
+            }
+            out($rows);
+        case 'get':
+            $d = rec_get((string)$in['id']); if (!$d) fail('not_found', 404); $e = $d['_entity']; if (ENTITY_PERMS[$e][0] ?? null) need(ENTITY_PERMS[$e][0]); out(scrub($e, $d));
+        case 'save':
+            $e = (string)$in['entity']; entity_ok($e); if (ENTITY_PERMS[$e][1]) need(ENTITY_PERMS[$e][1]);
+            $data = (array)$in['data'];
+            if ($e === 'product' && !can('cost.view')) unset($data['cost']);
+            if ($e === 'product' && empty($data['name'])) fail('name_required');
+            if ($e === 'product' && !empty($data['barcode'])) foreach (rec_list('product') as $p) if (($p['barcode'] ?? '') === $data['barcode'] && $p['id'] !== ($data['id'] ?? '')) fail('barcode_duplicate');
+            out(scrub($e, rec_save($e, $data)));
+        case 'save_many':
+            $e = (string)$in['entity']; entity_ok($e); if (ENTITY_PERMS[$e][1]) need(ENTITY_PERMS[$e][1]);
+            db()->beginTransaction(); $n = 0; foreach ((array)$in['rows'] as $row) { rec_save($e, (array)$row, false); $n++; } db()->commit();
+            audit('import', $e, '', ['rows' => $n]); out(['saved' => $n]);
+        case 'delete':
+            $d = rec_get((string)$in['id']); if (!$d) fail('not_found', 404); $e = $d['_entity']; if (ENTITY_PERMS[$e][1] ?? null) need(ENTITY_PERMS[$e][1]);
+            if ($e === 'product' && val('SELECT 1 FROM stock_moves WHERE product_id=? LIMIT 1', [$d['id']])) { rec_save('product', ['id' => $d['id'], 'active' => false, 'archived' => true]); out(['archived' => true]); }
+            if (in_array($e, ['customer', 'supplier'], true) && val('SELECT 1 FROM journal WHERE party_id=? LIMIT 1', [$d['id']])) fail('has_transactions');
+            q('UPDATE records SET deleted=1, updated_at=? WHERE id=?', [now(), $d['id']]); audit('delete', $e, $d['id'], ['name' => $d['name'] ?? '']); out(true);
+
+        // ---------- stock helpers ----------
+        case 'stock_detail':
+            need('inventory.view');
+            $pid = (string)$in['product_id'];
+            $by = all("SELECT warehouse_id, batch, expiry, serial, SUM(qty) q FROM stock_moves WHERE company_id=? AND product_id=? GROUP BY warehouse_id, batch, expiry, serial HAVING SUM(qty)<>0 ORDER BY expiry", [cid(), $pid]);
+            $hist = all("SELECT m.date, m.qty, m.batch, m.serial, m.warehouse_id, d.number, d.type, d.id doc_id" . (can('cost.view') ? ', m.cost_base' : '') . " FROM stock_moves m LEFT JOIN docs d ON d.id=m.doc_id WHERE m.company_id=? AND m.product_id=? ORDER BY m.date DESC, d.created_at DESC LIMIT 200", [cid(), $pid]);
+            out(['by' => $by, 'history' => $hist, 'avg_cost' => can('cost.view') ? avg_cost($pid) : null, 'onhand' => onhand($pid)]);
+        case 'serial_lookup':
+            need('inventory.view');
+            $s = trim((string)$in['serial']);
+            $rows = all("SELECT m.date, m.qty, m.product_id, m.warehouse_id, d.number, d.type, d.id doc_id, d.party_id FROM stock_moves m LEFT JOIN docs d ON d.id=m.doc_id WHERE m.company_id=? AND m.serial=? ORDER BY m.date, d.created_at", [cid(), $s]);
+            foreach ($rows as &$x) { $x['product'] = rec_get($x['product_id'])['name'] ?? ''; $x['party'] = $x['party_id'] ? (rec_get($x['party_id'])['name'] ?? '') : ''; }
+            out(['rows' => $rows, 'in_stock' => array_sum(array_column($rows, 'qty')) > 0]);
+        case 'available_serials':
+            need('inventory.view');
+            out(array_column(all("SELECT serial FROM stock_moves WHERE company_id=? AND product_id=? AND serial<>''" . (!empty($in['warehouse_id']) ? ' AND warehouse_id=?' : '') . " GROUP BY serial HAVING SUM(qty)>0 ORDER BY serial", array_values(array_filter([cid(), (string)$in['product_id'], $in['warehouse_id'] ?? null]))), 'serial'));
+
+        // ---------- documents ----------
+        case 'post':
+            out(post_doc((array)$in['doc']));
+        case 'sync':
+            $res = [];
+            foreach ((array)$in['docs'] as $d) { try { $x = post_doc((array)$d); $res[] = ['client_uuid' => $d['client_uuid'] ?? null, 'ok' => true, 'id' => $x['id'], 'number' => $x['number'], 'duplicate' => !empty($x['duplicate'])]; }
+                catch (ApiError $e) { $res[] = ['client_uuid' => $d['client_uuid'] ?? null, 'ok' => false, 'error' => $e->getMessage()]; } }
+            out($res);
+        case 'docs':
+            $types = array_filter(explode(',', (string)($in['types'] ?? '')));
+            $salesT = ['sale', 'sale_return', 'quote', 'order', 'kot', 'delivery_note']; $purT = ['purchase', 'purchase_return', 'po'];
+            foreach ($types ?: ['*'] as $t) { if (in_array($t, $salesT)) { if (!can('sales.view') && !can('pos.sell')) need('sales.view'); } elseif (in_array($t, $purT)) need('purchases.view'); else if (!can('accounting.view') && !can('cash.view') && !can('inventory.view')) need('accounting.view'); }
+            $w = 'company_id=?'; $p = [cid()];
+            if ($types) { $w .= ' AND type IN (' . implode(',', array_fill(0, count($types), '?')) . ')'; $p = array_merge($p, $types); }
+            if (!empty($in['from'])) { $w .= ' AND date>=?'; $p[] = $in['from']; }
+            if (!empty($in['to'])) { $w .= ' AND date<=?'; $p[] = $in['to']; }
+            if (!empty($in['party_id'])) { $w .= ' AND party_id=?'; $p[] = $in['party_id']; }
+            if (!empty($in['status'])) { $w .= ' AND status IN (' . implode(',', array_fill(0, count(explode(',', $in['status'])), '?')) . ')'; $p = array_merge($p, explode(',', $in['status'])); }
+            if (!empty($in['q'])) { $w .= ' AND (number LIKE ? OR data LIKE ?)'; $p[] = '%' . $in['q'] . '%'; $p[] = '%' . $in['q'] . '%'; }
+            if (!can('sales.view') && can('pos.sell')) { $w .= ' AND user_id=?'; $p[] = Ctx::$user['id']; }
+            $lim = min(1000, (int)($in['limit'] ?? 300));
+            $rows = all("SELECT id, type, number, date, party_id, currency, rate, total, total_base, paid_base, status, user_id, created_at, data FROM docs WHERE $w ORDER BY created_at DESC LIMIT $lim", $p);
+            foreach ($rows as &$x) { $d = jdec($x['data']); $x['party_name'] = $d['party_name'] ?? ''; $x['user_name'] = $d['user_name'] ?? ''; $x['table'] = $d['table'] ?? null; $x['note'] = $d['note'] ?? '';
+                if (in_array($x['type'], ['kot', 'order', 'quote', 'po'])) $x['lines'] = $d['lines']; unset($x['data']); }
+            out($rows);
+        case 'doc':
+            $d = doc_get((string)$in['id']);
+            $salesT = ['sale', 'sale_return', 'quote', 'order', 'kot']; if (in_array($d['type'], $salesT) && !can('sales.view') && !($d['user_id'] === Ctx::$user['id'])) need('sales.view');
+            out($d);
+        case 'void':
+            out(void_doc((string)$in['id'], (string)($in['reason'] ?? '')));
+        case 'doc_status':
+            $d = one('SELECT * FROM docs WHERE id=? AND company_id=?', [(string)$in['id'], cid()]); if (!$d) fail('doc_not_found', 404);
+            if (!in_array($d['type'], NON_POSTING, true)) fail('status_locked');
+            if (!can('pos.sell') && !can('sales.create') && !can('purchases.create')) fail('permission_denied', 403);
+            $data = jdec($d['data']);
+            if (isset($in['lines'])) $data['lines'] = (array)$in['lines'];
+            q('UPDATE docs SET status=?, data=? WHERE id=?', [(string)($in['status'] ?? $d['status']), jd($data), $d['id']]);
+            audit('status', $d['type'], $d['id'], ['status' => $in['status'] ?? null]); out(true);
+
+        // ---------- accounting / fx ----------
+        case 'account_save':
+            need('accounting.journal');
+            $code = trim((string)$in['code']); if (!$code) fail('code_required');
+            if ($ex = one('SELECT * FROM accounts WHERE company_id=? AND code=?', [cid(), $code])) q('UPDATE accounts SET name=?, name_en=? WHERE id=?', [$in['name'], $in['name_en'] ?? '', $ex['id']]);
+            else ins('accounts', ['id' => uid(), 'company_id' => cid(), 'code' => $code, 'name' => (string)$in['name'], 'name_en' => (string)($in['name_en'] ?? ''), 'type' => (string)$in['type'], 'parent' => (string)($in['parent'] ?? ''), 'system' => 0]);
+            audit('account_save', 'account', $code); out(true);
+        case 'fx_save':
+            need('fx.manage');
+            $c = strtoupper((string)$in['currency']); if ($c === base_cur()) fail('base_currency');
+            ins('fx_rates', ['id' => uid(), 'company_id' => cid(), 'currency' => $c, 'rate' => (float)$in['rate'], 'buy' => (float)($in['buy'] ?? $in['rate']), 'sell' => (float)($in['sell'] ?? $in['rate']), 'date' => (string)($in['date'] ?? today()), 'source' => (string)($in['source'] ?? 'manual'), 'user_id' => Ctx::$user['id']]);
+            $s = settings(); if (!in_array($c, $s['currencies'])) set_settings(['currencies' => array_values(array_merge($s['currencies'], [$c]))]);
+            $b = $s['fx_board']; $b[$c] = ['buy' => (float)($in['buy'] ?? $in['rate']), 'sell' => (float)($in['sell'] ?? $in['rate'])]; set_settings(['fx_board' => $b]);
+            audit('fx_rate', 'fx', $c, ['rate' => $in['rate']]); out(true);
+        case 'fx_history':
+            out(all('SELECT currency, rate, buy, sell, date, source FROM fx_rates WHERE company_id=? ORDER BY date DESC, id DESC LIMIT 300', [cid()]));
+        case 'report':
+            $name = (string)$in['name'];
+            $from = (string)($in['from'] ?? date('Y-m-01')); $to = (string)($in['to'] ?? today());
+            $pm = ['trial_balance' => 'accounting.view', 'pl' => 'accounting.view', 'balance_sheet' => 'accounting.view', 'ledger' => 'accounting.view', 'stock' => 'inventory.view',
+                'batches' => 'inventory.view', 'parties' => null, 'statement' => null, 'aging' => 'reports.view', 'sales' => 'reports.view', 'cash' => 'cash.view', 'dashboard' => 'dashboard.view', 'integrity' => 'accounting.view', 'shift' => null];
+            if (!array_key_exists($name, $pm)) fail('unknown_report');
+            if ($pm[$name]) need($pm[$name]);
+            if (in_array($name, ['parties', 'statement'])) { if (!can('customers.view') && !can('suppliers.view') && !can('accounting.view')) need('customers.view'); }
+            switch ($name) {
+                case 'trial_balance': out(rpt_trial_balance($from, $to));
+                case 'pl': out(rpt_pl($from, $to));
+                case 'balance_sheet': out(rpt_balance_sheet($to));
+                case 'ledger': out(rpt_ledger((string)$in['account'], $from, $to));
+                case 'stock': out(rpt_stock($in['warehouse_id'] ?? null));
+                case 'batches': out(rpt_batches((int)($in['days'] ?? 90)));
+                case 'parties': out(rpt_parties(in_array($in['kind'] ?? '', ['customer', 'supplier', 'employee']) ? $in['kind'] : 'customer'));
+                case 'statement': out(rpt_statement((string)$in['party_id']));
+                case 'aging': out(rpt_aging(($in['kind'] ?? '') === 'supplier' ? 'supplier' : 'customer'));
+                case 'sales': out(rpt_sales($from, $to));
+                case 'cash': out(rpt_cash());
+                case 'dashboard': out(rpt_dashboard());
+                case 'integrity': out(rpt_integrity());
+                case 'shift': out(rpt_shift((string)$in['id']));
+            }
+            break;
+
+        // ---------- shifts ----------
+        case 'shift_open':
+            if (one("SELECT 1 FROM shifts WHERE company_id=? AND user_id=? AND status='open'", [cid(), Ctx::$user['id']])) fail('shift_already_open');
+            $id = uid();
+            ins('shifts', ['id' => $id, 'company_id' => cid(), 'user_id' => Ctx::$user['id'], 'user_name' => Ctx::$user['name'], 'cashbox_ids' => jd(array_keys((array)$in['opening'])), 'opened_at' => now(),
+                'closed_at' => null, 'opening' => jd((array)$in['opening']), 'expected' => '{}', 'counted' => '{}', 'status' => 'open', 'note' => '']);
+            audit('shift_open', 'shift', $id, $in['opening']); out(['id' => $id]);
+        case 'shift_close':
+            $s = one("SELECT * FROM shifts WHERE company_id=? AND user_id=? AND status='open'", [cid(), Ctx::$user['id']]); if (!$s) fail('no_open_shift');
+            $exp = shift_expected($s); $cnt = array_map('floatval', (array)$in['counted']);
+            q("UPDATE shifts SET status='closed', closed_at=?, expected=?, counted=?, note=? WHERE id=?", [now(), jd($exp), jd($cnt), (string)($in['note'] ?? ''), $s['id']]);
+            $diff = []; foreach ($exp as $k => $v) $diff[$k] = r2(($cnt[$k] ?? 0) - $v);
+            audit('shift_close', 'shift', $s['id'], ['diff' => $diff]); out(['id' => $s['id'], 'expected' => $exp, 'counted' => $cnt, 'diff' => $diff]);
+        case 'shifts':
+            if (!can('cash.view')) { out(all('SELECT * FROM shifts WHERE company_id=? AND user_id=? ORDER BY opened_at DESC LIMIT 50', [cid(), Ctx::$user['id']])); }
+            out(all('SELECT * FROM shifts WHERE company_id=? ORDER BY opened_at DESC LIMIT 200', [cid()]));
+
+        // ---------- admin: users, roles, passes, sessions ----------
+        case 'users':
+            need('admin.users'); out(array_map('user_public', all("SELECT * FROM users WHERE username NOT LIKE 'pass:%' ORDER BY created_at")));
+        case 'user_save':
+            need('admin.users');
+            $d = (array)$in['data']; $id = (string)($d['id'] ?? '');
+            if (!one('SELECT 1 FROM roles WHERE id=?', [(string)$d['role_id']])) fail('role_invalid');
+            if ($d['role_id'] === 'owner' && !in_array('*', Ctx::$perms, true)) fail('permission_denied', 403);
+            $row = ['name' => (string)$d['name'], 'role_id' => (string)$d['role_id'], 'company_ids' => jd(array_values((array)($d['company_ids'] ?? [cid()]))), 'lang' => (string)($d['lang'] ?? 'ckb'), 'active' => !empty($d['active']) ? 1 : 0];
+            if (!empty($d['password'])) { if (strlen((string)$d['password']) < 8) fail('weak_password'); $row['pass_hash'] = password_hash((string)$d['password'], PASSWORD_DEFAULT); }
+            if ($id) { if ($id === Ctx::$user['id'] && !$row['active']) fail('cannot_disable_self'); upd('users', $row, 'id=?', [$id]); if (!$row['active']) q('DELETE FROM sessions WHERE user_id=?', [$id]); }
+            else { if (empty($d['password'])) fail('password_required'); if (one('SELECT 1 FROM users WHERE username=?', [(string)$d['username']])) fail('username_taken');
+                $id = uid(); ins('users', array_merge($row, ['id' => $id, 'username' => trim((string)$d['username']), 'created_at' => now(), 'failed' => 0])); }
+            audit('user_save', 'user', $id, ['name' => $row['name'], 'role' => $row['role_id'], 'active' => $row['active']]); out(true);
+        case 'roles':
+            if (!can('admin.roles') && !can('admin.users') && !can('admin.passes')) need('admin.roles');
+            out(['roles' => array_map(fn($x) => array_merge($x, ['perms' => jdec($x['perms'])]), all('SELECT * FROM roles ORDER BY system DESC, name')), 'all_perms' => PERMS]);
+        case 'role_save':
+            need('admin.roles');
+            $id = (string)($in['id'] ?? '') ?: 'r' . uid(); if ($id === 'owner') fail('owner_locked');
+            $perms = array_values(array_intersect((array)$in['perms'], PERMS));
+            if (one('SELECT 1 FROM roles WHERE id=?', [$id])) upd('roles', ['name' => (string)$in['name'], 'perms' => jd($perms), 'max_discount' => (float)($in['max_discount'] ?? 0)], 'id=?', [$id]);
+            else ins('roles', ['id' => $id, 'name' => (string)$in['name'], 'perms' => jd($perms), 'max_discount' => (float)($in['max_discount'] ?? 0), 'system' => 0]);
+            audit('role_save', 'role', $id, ['perms' => count($perms)]); out(true);
+        case 'passes':
+            need('admin.passes');
+            $rows = all('SELECT p.*, c.name company_name, r.name role_name FROM access_passes p LEFT JOIN companies c ON c.id=p.company_id LEFT JOIN roles r ON r.id=p.role_id ORDER BY p.created_at DESC LIMIT 300');
+            foreach ($rows as &$x) { $x['active_sessions'] = $x['revoked'] ? 0 : (int)val('SELECT COUNT(*) FROM sessions WHERE pass_id=? AND expires_at>?', [$x['id'], now()]);
+                $x['state'] = $x['revoked'] ? 'revoked' : ($x['expires_at'] && $x['expires_at'] < now() ? 'expired' : ($x['first_used_at'] ? 'active' : 'unused')); }
+            out(['passes' => $rows, 'server_time' => now()]);
+        case 'pass_create':
+            need('admin.passes');
+            $min = max(5, min(60 * 24 * 30, (int)($in['minutes'] ?? 180)));
+            $role = (string)($in['role_id'] ?? 'demo'); if ($role === 'owner') fail('owner_not_allowed_for_pass');
+            if (!one('SELECT 1 FROM roles WHERE id=?', [$role])) fail('role_invalid');
+            $co = (string)($in['company_id'] ?? cid());
+            $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; $code = '';
+            for ($i = 0; $i < 10; $i++) $code .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+            $code = substr($code, 0, 5) . '-' . substr($code, 5);
+            $startOnUse = !empty($in['start_on_use']) ? 1 : 0;
+            $id = uid();
+            ins('access_passes', ['id' => $id, 'code' => $code, 'label' => (string)($in['label'] ?? ''), 'role_id' => $role, 'company_id' => $co, 'minutes' => $min, 'start_on_use' => $startOnUse,
+                'expires_at' => $startOnUse ? null : gmdate('Y-m-d H:i:s', time() + 60 * $min), 'max_uses' => max(1, (int)($in['max_uses'] ?? 1)), 'uses' => 0, 'revoked' => 0,
+                'created_by' => Ctx::$user['id'], 'created_at' => now(), 'first_used_at' => null, 'user_id' => null]);
+            audit('pass_create', 'pass', $id, ['label' => $in['label'] ?? '', 'minutes' => $min, 'role' => $role]);
+            out(['id' => $id, 'code' => $code]);
+        case 'pass_revoke':
+            need('admin.passes');
+            q('UPDATE access_passes SET revoked=1 WHERE id=?', [(string)$in['id']]); // sessions end on their next request with 'pass_ended'
+            audit('pass_revoke', 'pass', (string)$in['id']); out(true);
+        case 'pass_extend':
+            need('admin.passes');
+            $p = one('SELECT * FROM access_passes WHERE id=?', [(string)$in['id']]); if (!$p) fail('not_found', 404);
+            $base = max(time(), $p['expires_at'] ? strtotime($p['expires_at'] . ' UTC') : time());
+            $exp = gmdate('Y-m-d H:i:s', $base + 60 * (int)$in['minutes']);
+            q('UPDATE access_passes SET expires_at=?, revoked=0 WHERE id=?', [$exp, $p['id']]); q('UPDATE sessions SET expires_at=? WHERE pass_id=?', [$exp, $p['id']]);
+            audit('pass_extend', 'pass', $p['id'], ['minutes' => $in['minutes']]); out(true);
+        case 'sessions':
+            need('admin.users');
+            out(all('SELECT s.token_hash, s.user_id, s.pass_id, s.company_id, s.expires_at, s.created_at, s.last_seen, s.ip, s.ua, u.name, u.username FROM sessions s LEFT JOIN users u ON u.id=s.user_id WHERE s.expires_at>? ORDER BY s.last_seen DESC', [now()]));
+        case 'session_kill':
+            need('admin.users');
+            if (!empty($in['user_id'])) q('DELETE FROM sessions WHERE user_id=?', [(string)$in['user_id']]); else q('DELETE FROM sessions WHERE token_hash=?', [(string)$in['token_hash']]);
+            audit('session_kill', 'session', (string)($in['user_id'] ?? substr((string)($in['token_hash'] ?? ''), 0, 10))); out(true);
+        case 'audit':
+            need('admin.audit');
+            $w = 'company_id=? OR company_id IS NULL'; $p = [cid()];
+            if (!empty($in['q'])) { $w = "($w) AND (action LIKE ? OR entity LIKE ? OR user_name LIKE ? OR detail LIKE ?)"; array_push($p, "%{$in['q']}%", "%{$in['q']}%", "%{$in['q']}%", "%{$in['q']}%"); }
+            out(all("SELECT * FROM audit WHERE $w ORDER BY at DESC LIMIT 500", $p));
+
+        // ---------- settings / companies / backup ----------
+        case 'settings_save':
+            need('admin.settings');
+            $d = (array)$in['data']; unset($d['base_currency']);
+            if (isset($d['industries'])) $d['industries'] = array_values(array_intersect((array)$d['industries'], array_keys(INDUSTRIES)));
+            set_settings($d); audit('settings', 'settings', cid(), array_keys($d)); out(settings());
+        case 'company_save':
+            need('admin.settings'); if (!in_array('*', Ctx::$perms, true)) fail('permission_denied', 403);
+            if (!empty($in['id'])) { upd('companies', ['name' => (string)$in['name'], 'active' => !empty($in['active']) ? 1 : 0], 'id=?', [(string)$in['id']]); out(true); }
+            $id = create_company((string)$in['name'], (string)($in['base_currency'] ?? 'IQD'), false, (array)($in['industries'] ?? ['retail']));
+            $ids = jdec(Ctx::$user['company_ids']); $ids[] = $id; q('UPDATE users SET company_ids=? WHERE id=?', [jd($ids), Ctx::$user['id']]);
+            audit('company_create', 'company', $id); out(['id' => $id]);
+        case 'demo_reset':
+            if (!in_array('*', Ctx::$perms, true)) fail('permission_denied', 403);
+            $co = one('SELECT * FROM companies WHERE id=? AND is_demo=1', [(string)$in['company_id']]); if (!$co) fail('not_demo_company');
+            db()->beginTransaction();
+            try {
+                foreach (['records', 'accounts', 'docs', 'stock_moves', 'item_costs', 'journal', 'cash_moves', 'fx_positions', 'fx_rates', 'shifts'] as $t) q("DELETE FROM $t WHERE company_id=?", [$co['id']]);
+                q("DELETE FROM meta WHERE k=? OR k LIKE ?", ['settings:' . $co['id'], 'seq:' . $co['id'] . ':%']);
+                create_company($co['name'], 'IQD', true, array_keys(INDUSTRIES), $co['id']);
+                seed_demo($co['id'], Ctx::$user['id']);
+                db()->commit();
+            } catch (Throwable $e) { db()->rollBack(); throw $e; }
+            audit('demo_reset', 'company', $co['id']); out(true);
+        case 'backup':
+            need('admin.backup');
+            $tables = ['meta', 'companies', 'roles', 'users', 'access_passes', 'records', 'accounts', 'docs', 'stock_moves', 'item_costs', 'journal', 'cash_moves', 'fx_positions', 'fx_rates', 'shifts', 'audit'];
+            $dump = ['kaya_backup' => KAYA_VERSION, 'created_at' => now(), 'tables' => []];
+            foreach ($tables as $t) $dump['tables'][$t] = all("SELECT * FROM $t");
+            audit('backup', 'system', ''); out($dump);
+        case 'restore':
+            need('admin.backup'); if (!in_array('*', Ctx::$perms, true)) fail('permission_denied', 403);
+            $b = (array)$in['backup']; if (empty($b['kaya_backup']) || empty($b['tables']['users'])) fail('backup_invalid');
+            db()->beginTransaction();
+            try {
+                foreach ($b['tables'] as $t => $rows) { if (!preg_match('/^[a-z_]+$/', $t)) continue; q("DELETE FROM $t"); foreach ($rows as $row) ins($t, $row); }
+                db()->commit();
+            } catch (Throwable $e) { db()->rollBack(); throw $e; }
+            out(['restored' => true]);
+    }
+    fail('unknown_route', 404);
+} catch (ApiError $e) {
+    http_response_code($e->http);
+    echo json_encode(['ok' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+} catch (Throwable $e) {
+    http_response_code(500);
+    error_log('[kaya] ' . $e->getMessage() . ' @' . $e->getFile() . ':' . $e->getLine());
+    echo json_encode(['ok' => false, 'error' => 'server_error', 'detail' => cfg('debug', false) ? $e->getMessage() . ' @' . basename($e->getFile()) . ':' . $e->getLine() : null], JSON_UNESCAPED_UNICODE);
+}

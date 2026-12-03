@@ -1,0 +1,59 @@
+# Kaya 21 AIO — Feature benchmark (December 2026)
+
+This is a scoped benchmark, not a literal "top 100" survey. It looked at the systems that set the bar worldwide and in Iraq and Kurdistan, then mapped what they do to Kaya 21. A ✅ means the feature is built in this release. ◐ means partly built or set up through configuration. ⏭ means it is on the roadmap.
+
+## Who we benchmarked
+**Global POS / ERP:** Odoo (POS + ERP), ERPNext, Lightspeed, Square, Toast, Clover, Shopify POS, Loyverse, Epos Now.
+**Iraq and Kurdistan:** Odoo and ERPNext partners in Erbil, Sulaymaniyah and Baghdad (accounting aligned with the Iraqi Unified Accounting System), Hevra ERP/POS (Awrosoft, Erbil), OWL ERP (Baghdad), EDARI Soft, and local accounting-first tools. KayaPC's own live apps were also included: Kaya Exchange Office (exchange.kayapc.org) and Diva Store (store.kayapc.org).
+**Vertical specialists:** pharmacy POS (FEFO batch enforcement, expired-lot blocking, prescription capture), jewellery POS (karat rate × weight + making charge + stones, old-gold exchange), restaurant POS (KDS, tables, modifiers, recipes).
+
+## What the market leaders have, and where Kaya 21 stands
+| Capability (what leaders offer) | Kaya 21 |
+|---|---|
+| POS with barcode, touch grid, keyboard shortcuts, holds/park | ✅ |
+| Split + **mixed-currency** payments, change in base currency | ✅ (local gap: most global POS don't do IQD + USD in one bill) |
+| Wallet/card methods (FIB, ZainCash, FastPay, Qi, AsiaPay) | ◐ as cashboxes for reconciliation, live API ⏭ |
+| Offline POS + sync without duplicates | ✅ |
+| Shift open/close, expected vs counted, Z-report | ✅ |
+| Discount limits per role, price override permission, coupons | ✅ |
+| Credit sales, credit limits, installments | ✅ |
+| Loyalty points, birthday/segment campaigns | ✅ points + WhatsApp segments, gift cards ⏭ |
+| Multi-company, multi-branch, multi-warehouse, demo company | ✅ |
+| Weighted average costing, landed cost allocation | ✅ |
+| Batch / expiry with **FEFO** + expired blocking | ✅ |
+| Serial / IMEI tracking, warranty lookup | ✅ |
+| Recipes / BOM / kits with component deduction | ✅ (single level) |
+| Stock count with barcode scanning | ✅ |
+| Barcode label printing | ✅ (Code128 built in) |
+| Scale (variable-weight) barcodes | ✅ |
+| Double-entry GL, TB, P&L, BS, ledger, aging, statements | ✅ |
+| Realized + unrealized FX | ✅ |
+| Period lock | ✅ |
+| Integrity/reconciliation check | ✅ (rare even in leaders) |
+| Restaurant tables, kitchen tickets, KDS, service charge | ✅ |
+| Repair/service job board with tickets | ✅ |
+| Gold: daily karat rates, weight pricing, buy-back | ✅ |
+| Currency exchange desk, rate board TV, positions, hawala log | ✅ |
+| Real estate, leases, rentals, events, deliveries, routes | ◐ records + workflows, automated billing schedules ⏭ |
+| HR: employees, attendance, leave, payroll posting | ✅ |
+| CRM pipeline (Kanban), tickets | ✅ |
+| Public catalog API for e-commerce | ✅ (connect Diva Store) |
+| One-time / timed demo access with remote kill | ✅ (unique selling point) |
+| 4 languages incl. Badini, full RTL | ✅ (unique in market) |
+| Role matrix, sessions, forced logout, audit trail | ✅ |
+| Backup / restore | ✅ |
+| AI assistant | ◐ rule-based insights now, LLM assistant ⏭ |
+| Multi-level BOM, MRP, QMS, fixed-asset depreciation runs | ⏭ |
+| Native mobile apps | ◐ installable PWA |
+
+## Positioning vs local competitors
+- **Odoo/ERPNext partners:** powerful but costly to implement, generic Arabic/English. Kaya wins on Sorani/Badini, IQD+USD cash reality, instant setup, exchange and gold verticals, and price.
+- **Hevra / OWL / EDARI:** strong local POS. Kaya differentiates with 22 ready industry packages, timed demo passes for sales, a reconciliation check, and an offline-safe engine.
+
+## Recommended roadmap (next releases)
+1. Live payment APIs (FIB, ZainCash, Qi) plus auto-reconciliation.
+2. WhatsApp Business API notifications (invoices, due installments, job ready).
+3. Gift cards and stored value. Multi-level BOM and production orders.
+4. Fixed-asset depreciation runs. Recurring lease and subscription billing.
+5. LLM assistant ("ask in Kurdish") bound to user permissions, read-only by default.
+6. Android wrapper (Capacitor).
