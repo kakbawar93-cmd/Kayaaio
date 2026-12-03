@@ -1,4 +1,5 @@
 // Kaya 21 — app shell, auth screens, router, navigation, command palette, offline sync
+import { eyeToggles } from './core.js';
 import { S, t, api, $, $$, esc, can, canAny, setLang, setTheme, LANGS, toast, fail, errText, modal, money, num, list, debounce, today } from './core.js';
 import { IND, indName } from './industry.js';
 import * as pos from './pos.js';
@@ -69,7 +70,7 @@ function loginScreen(code = '') {
       <form id="f-pw"><label class="fld"><span>${t('username')}</span><input name="u" autocomplete="username" required dir="ltr"></label><label class="fld"><span>${t('password')}</span><input name="p" type="password" autocomplete="current-password" required dir="ltr"></label><button class="btn primary block">${t('login')}</button></form>
       <form id="f-code" hidden><p class="muted">${t('have_code')}</p><label class="fld"><span>${t('access_code')}</span><input name="c" required dir="ltr" class="code-input" placeholder="XXXXX-XXXXX" value="${esc(code)}"></label><button class="btn primary block">${t('login')}</button></form>
       <p class="err" id="lerr"></p></div><p class="muted sm center">${t('powered')} · v${'21.1'}</p></div></div>`;
-    bindLang(app, draw);
+    bindLang(app, draw); eyeToggles(app);
     const tab = k => { $$('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === k)); $('#f-pw').hidden = k !== 'pw'; $('#f-code').hidden = k !== 'code'; };
     $$('[data-tab]').forEach(b => b.onclick = () => tab(b.dataset.tab));
     if (code) tab('code');
@@ -97,7 +98,7 @@ function installScreen(st = {}) {
       case 1: return `<div class="grid-form">${field('company', t('company_name'), 'required autofocus')}${field('phone', t('phone'), 'dir="ltr" inputmode="tel" placeholder="0750 000 0000"')}${field('city', t('city'), 'placeholder="هەولێر"')}${field('address', t('address'))}<label class="fld"><span>${t('base_currency')}</span><select data-w="base">${['IQD', 'USD', 'EUR', 'TRY'].map(c => `<option ${W.base === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label></div>`;
       case 2: return `<div class="grid2"><div><label class="fld"><span>${t('logo')}</span><label class="logo-drop">${W.logo ? `<img src="${esc(W.logo)}" alt="">` : `<span>＋ ${t('upload')}</span>`}<input type="file" accept="image/*" id="w-logo" hidden></label></label>${W.logo ? `<button class="btn ghost sm" id="w-nologo">✕</button>` : ''}
         <label class="fld"><span>${t('brand_color')}</span><div class="swatches">${SWATCHES.map(c => `<button type="button" class="sw ${W.color === c ? 'on' : ''}" style="--c:${c}" data-c="${c}"></button>`).join('')}<input type="color" data-w="color" value="${W.color}"></div></label>
-        ${field('footer', t('receipt_footer'))}</div><div><small class="muted">${t('preview')}</small><div class="wz-preview" style="--copper:${W.color}"><div class="wzp-top">${W.logo ? `<img src="${esc(W.logo)}">` : `<span class="wzp-k">K</span>`}<b>${esc(W.company || 'KayaPC')}</b></div><div class="wzp-btn">⌁ ${t('nav_pos')}</div><div class="wzp-kpi"><small>${t('today_sales')}</small><b>1,250,000 ${W.base}</b></div><div class="rcpt wzp-r"><div class="r-c">${W.logo ? `<img class="r-logo" src="${esc(W.logo)}">` : ''}<b>${esc(W.company || '')}</b><small dir="ltr">${esc(W.phone)}</small></div><div class="r-tot"><div class="r-g"><span>${t('total')}</span><b>25,000</b></div></div><div class="r-c"><small>${esc(W.footer)}</small></div></div></div></div></div>`;
+        ${field('footer', t('receipt_footer'))}</div><div><small class="muted">${t('preview')}</small><div class="wz-preview" id="wzp" style="--copper:${W.color}"><div class="wzp-top">${W.logo ? `<img src="${esc(W.logo)}">` : `<span class="wzp-k">K</span>`}<b>${esc(W.company || 'KayaPC')}</b></div><div class="wzp-btn">⌁ ${t('nav_pos')}</div><div class="wzp-kpi"><small>${t('today_sales')}</small><b>1,250,000 ${W.base}</b></div><div class="rcpt wzp-r"><div class="r-c">${W.logo ? `<img class="r-logo" src="${esc(W.logo)}">` : ''}<b>${esc(W.company || '')}</b><small dir="ltr">${esc(W.phone)}</small></div><div class="r-tot"><div class="r-g"><span>${t('total')}</span><b>25,000</b></div></div><div class="r-c"><small>${esc(W.footer)}</small></div></div></div></div></div>`;
       case 3: return `<p class="muted">${t('choose_industries')}</p><div class="ind-grid">${Object.entries(IND).map(([k, v]) => `<button type="button" class="ind-pick ${W.inds.has(k) ? 'on' : ''}" data-k="${k}"><span>${v.icon}</span>${esc(indName(k))}</button>`).join('')}</div><div class="row gap"><button type="button" class="btn ghost sm" id="w-all">✓ ${t('all')}</button><button type="button" class="btn ghost sm" id="w-none">✕</button></div>`;
       case 4: return `<div class="grid-form">${field('name', t('your_name'), 'required autofocus')}${field('username', t('username'), 'dir="ltr" autocomplete="username" required minlength="3"')}<label class="fld"><span>${t('password')} (8+)</span><input data-w="password" type="password" value="${esc(W.password)}" dir="ltr" autocomplete="new-password"></label><label class="fld"><span>${t('password')} ✓</span><input data-w="password2" type="password" value="${esc(W.password2)}" dir="ltr" autocomplete="new-password"></label></div><div class="pw-meter"><i style="width:${Math.min(100, W.password.length * 8)}%;background:${W.password.length >= 12 ? 'var(--good)' : W.password.length >= 8 ? 'var(--warn)' : 'var(--bad)'}"></i></div>
         <label class="fld check"><input type="checkbox" data-w="demo" ${W.demo ? 'checked' : ''}><span>${t('with_demo')}</span></label>`;
@@ -111,14 +112,21 @@ function installScreen(st = {}) {
     if (W.step === 4) { if (!W.name.trim() || W.username.trim().length < 3) return t('username') + ' *'; if (W.password.length < 8) return t('password') + ' (8+)'; if (W.password !== W.password2) return t('wz_pw_match'); }
     return '';
   };
+  const refreshPreview = () => { const old = $('#wzp', app); if (!old) return; const tmp = document.createElement('div'); tmp.innerHTML = body(); const nw = tmp.querySelector('#wzp'); if (nw) old.replaceWith(nw); $$('.sw', app).forEach(b => b.classList.toggle('on', b.dataset.c === W.color)); const ci = $('[data-w=color]', app); if (ci && ci.value !== W.color) ci.value = W.color; };
   const draw = () => {
     app.innerHTML = `<div class="install">${langPicker()}<div class="card pad wz"><div class="row between wrap gap">${brand()}<span class="chip info">v${esc(st.version || '')}</span></div><h2>${t('install_t')}</h2><p class="muted">${t('install_d')}</p>
       <ol class="wz-steps">${steps.map(([i, k], n) => `<li class="${n === W.step ? 'on' : n < W.step ? 'done' : ''}"><span>${n < W.step ? '✓' : i}</span><small>${t(k)}</small></li>`).join('')}</ol>
       <form id="wz" autocomplete="off"><div class="wz-body">${body()}</div><p class="err" id="werr"></p>
       <div class="row between"><button type="button" class="btn ghost" id="wb" ${W.step === (needKey ? 0 : 1) ? 'disabled' : ''}>‹ ${t('back')}</button><button class="btn primary lg" id="wn">${W.step === 5 ? '🚀 ' + t('start') : t('next') + ' ›'}</button></div></form></div></div>`;
-    bindLang(app, draw);
-    $$('[data-w]', app).forEach(i => i.addEventListener(i.type === 'checkbox' ? 'change' : 'input', () => { W[i.dataset.w] = i.type === 'checkbox' ? i.checked : i.value; if (['color', 'password'].includes(i.dataset.w) || (W.step === 2 && i.dataset.w === 'footer')) { const pos = i.selectionStart; draw(); const n = $(`[data-w="${i.dataset.w}"]`); n && n.focus(); try { n.setSelectionRange(pos, pos); } catch {} } }));
-    $$('.sw', app).forEach(b => b.onclick = () => { W.color = b.dataset.c; draw(); });
+    bindLang(app, draw); eyeToggles(app);
+    $$('[data-w]', app).forEach(i => i.addEventListener(i.type === 'checkbox' ? 'change' : 'input', () => {
+      W[i.dataset.w] = i.type === 'checkbox' ? i.checked : i.value;
+      // update only the parts that depend on this value — never re-render the form while typing (keeps focus & cursor)
+      if (i.dataset.w === 'password') { const bar = $('.pw-meter i', app); if (bar) { bar.style.width = Math.min(100, W.password.length * 8) + '%'; bar.style.background = W.password.length >= 12 ? 'var(--good)' : W.password.length >= 8 ? 'var(--warn)' : 'var(--bad)'; } }
+      if (W.step === 2) refreshPreview();
+      $('#werr').textContent = '';
+    }));
+    $$('.sw', app).forEach(b => b.onclick = () => { W.color = b.dataset.c; refreshPreview(); });
     $$('.ind-pick', app).forEach(b => b.onclick = () => { W.inds.has(b.dataset.k) ? W.inds.delete(b.dataset.k) : W.inds.add(b.dataset.k); b.classList.toggle('on'); });
     $('#w-all') && ($('#w-all').onclick = () => { Object.keys(IND).forEach(k => W.inds.add(k)); draw(); }); $('#w-none') && ($('#w-none').onclick = () => { W.inds.clear(); draw(); });
     $('#w-logo') && ($('#w-logo').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { W.logo = await readImage(f, 360); draw(); } catch { toast(t('error'), 'bad'); } });
@@ -133,8 +141,9 @@ function installScreen(st = {}) {
         S.token = r.token; localStorage.setItem('kaya_token', r.token); localStorage.removeItem('kaya_gs_hide'); location.hash = '#/dash'; start();
       } catch (er2) { if (er2.code === 'setup_key_invalid') W.step = 0; draw(); $('#werr').textContent = errText(er2); }
     };
-    setTimeout(() => $('[autofocus]', app)?.focus(), 30);
+    if (lastStep !== W.step) { lastStep = W.step; setTimeout(() => $('[autofocus]', app)?.focus(), 30); }
   };
+  let lastStep = -1;
   draw();
 }
 
@@ -245,6 +254,7 @@ async function route() {
   document.body.classList.toggle('pos-mode', parts[0] === 'pos');
   $$('.bottom-nav a').forEach(a => a.classList.toggle('on', path.startsWith(a.dataset.to)));
   drawNav();
+  view.onclick = view.oninput = view.onchange = view.onkeydown = null; // handlers from the previous page must not leak
   view.innerHTML = `<div class="loading">${t('loading')}</div>`;
   if (!fn) { view.innerHTML = `<div class="card pad">404 — ${esc(path)}</div>`; return; }
   try { await fn(view, args, params); } catch (e) { console.error(e); view.innerHTML = `<div class="card pad err-box"><b>${t('error')}</b><p>${esc(errText(e))}</p></div>`; }

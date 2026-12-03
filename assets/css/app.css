@@ -350,3 +350,6 @@ bdi.d { unicode-bidi: isolate; direction: ltr; }
 .terms { margin-top: 1rem; padding: .7rem .9rem; background: var(--panel-2); border-radius: 10px; font-size: .88rem; } .terms p { margin: .2rem 0 0; }
 .gcard .bc { width: 95%; }
 @media (max-width: 700px) { .wz-steps small { display: none; } .cal-d { min-height: 64px; } .cal-e { font-size: 0; padding: 0; height: 6px; } .cf-row { grid-template-columns: 1fr 1fr; } }
+
+.pw-wrap { position: relative; display: block; } .pw-wrap input { padding-inline-end: 2.6rem; }
+.pw-eye { position: absolute; inset-inline-end: 6px; top: 50%; transform: translateY(-50%); border: 0; background: transparent; font-size: 1.1rem; cursor: pointer; padding: .3rem; }

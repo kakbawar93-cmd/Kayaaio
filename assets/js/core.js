@@ -215,3 +215,13 @@ export function barcodeSVG(text, h = 40) {
   let x = 10, bars = ''; for (const c of codes) { const p = C128[c]; for (let i = 0; i < p.length; i++) { const w = +p[i]; if (i % 2 === 0) bars += `<rect x="${x}" y="0" width="${w}" height="${h}"/>`; x += w; } }
   return `<svg class="bc" viewBox="0 0 ${x + 10} ${h}" preserveAspectRatio="none"><g fill="#000">${bars}</g></svg>`;
 }
+
+// show/hide password buttons (mobile friendly)
+export function eyeToggles(root = document) {
+  root.querySelectorAll('input[type=password]:not([data-eye])').forEach(i => {
+    i.dataset.eye = '1'; const w = document.createElement('span'); w.className = 'pw-wrap'; i.parentNode.insertBefore(w, i); w.appendChild(i);
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'pw-eye'; b.tabIndex = -1; b.textContent = '👁'; b.setAttribute('aria-label', 'show password');
+    b.onclick = () => { const show = i.type === 'password'; i.type = show ? 'text' : 'password'; b.textContent = show ? '🙈' : '👁'; i.focus(); };
+    w.appendChild(b);
+  });
+}
