@@ -36,8 +36,20 @@ function migrate(): void {
         if (is_mysql()) { $s = str_replace('CREATE INDEX IF NOT EXISTS', 'CREATE INDEX', $s); $s = str_replace('CREATE UNIQUE INDEX IF NOT EXISTS', 'CREATE UNIQUE INDEX', $s); }
         try { db()->exec($s); } catch (PDOException $e) { if (!str_contains($e->getMessage(), 'Duplicate key name')) throw $e; }
     }
+    ensure_accounts();
     if (val("SELECT v FROM meta WHERE k='schema_version'") === null) ins('meta', ['k' => 'schema_version', 'v' => KAYA_VERSION]);
     else q("UPDATE meta SET v=? WHERE k='schema_version'", [KAYA_VERSION]);
+}
+
+function ensure_accounts(): void {
+    // adds accounts introduced in newer versions to existing companies (idempotent)
+    if (val("SELECT v FROM meta WHERE k='accounts_version'") === KAYA_VERSION) return;
+    foreach (all('SELECT id FROM companies') as $c) {
+        $have = array_column(all('SELECT code FROM accounts WHERE company_id=?', [$c['id']]), 'code');
+        foreach (COA as [$code, $ku, $en, $type, $parent]) if (!in_array($code, $have, true))
+            ins('accounts', ['id' => uid(), 'company_id' => $c['id'], 'code' => $code, 'name' => $ku, 'name_en' => $en, 'type' => $type, 'parent' => $parent, 'system' => 1]);
+    }
+    if (val("SELECT 1 FROM meta WHERE k='accounts_version'")) q("UPDATE meta SET v=? WHERE k='accounts_version'", [KAYA_VERSION]); else ins('meta', ['k' => 'accounts_version', 'v' => KAYA_VERSION]);
 }
 
 function installed(): bool {
@@ -68,6 +80,7 @@ const COA = [
     ['1350', 'پێشەکی و قیستی کڕیاران', 'Installments receivable', 'asset', '1000'],
     ['1400', 'کاڵای کۆگا', 'Inventory', 'asset', '1000'],
     ['1600', 'موجوداتی جێگیر', 'Fixed assets', 'asset', '1000'],
+    ['1650', 'سووانی کەڵەکەبوو', 'Accumulated depreciation', 'asset', '1000'],
     ['2000', 'قەرزەکان (مطلوبات)', 'Liabilities', 'liability', ''],
     ['2100', 'قەرزی دابینکەران', 'Accounts payable', 'liability', '2000'],
     ['2150', 'خەرجی گەیاندن و گومرگی هەڵپەسێردراو', 'Accrued landed costs', 'liability', '2000'],
@@ -95,6 +108,7 @@ const COA = [
     ['6600', 'گواستنەوە و سووتەمەنی', 'Transport & fuel', 'expense', '6000'],
     ['6700', 'کرێی بانک و پارەدان', 'Bank & payment fees', 'expense', '6000'],
     ['6800', 'چاککردنەوە و چاکسازی', 'Maintenance', 'expense', '6000'],
+    ['6850', 'خەرجی سووان', 'Depreciation expense', 'expense', '6000'],
     ['6900', 'خەرجی گشتی', 'General expenses', 'expense', '6000'],
 ];
 
@@ -219,6 +233,8 @@ function seed_demo(string $company, string $ownerId): void {
     rec_save('employee', ['name' => 'ڕێبین کەریم', 'position' => 'تەکنیکار', 'salary' => 900000, 'phone' => '07507778899', 'hired_at' => '2024-09-15', 'status' => 'active'], false);
     rec_save('property', ['name' => 'شوقەی ٣ ژوور - ئیمپایەر', 'kind' => 'apartment', 'city' => 'هەولێر', 'area_m2' => 160, 'price' => 185000, 'rent' => 1100, 'currency' => 'USD', 'status' => 'available'], false);
     rec_save('lead', ['name' => 'کۆمپانیای دیلان', 'stage' => 'proposal', 'value' => 12000000, 'source' => 'Facebook', 'phone' => '07501239999'], false);
+    rec_save('giftcard', ['name' => 'GC-DEMO-0001', 'code' => 'GC-DEMO-0001', 'balance' => 0, 'active' => true], false);
+    rec_save('asset', ['name' => 'لاپتۆپی کاشێر', 'category' => 'IT', 'cost' => 1200000, 'purchase_date' => date('Y-m-01', strtotime('-3 months')), 'life_years' => 3, 'accumulated' => 0], false);
     rec_save('promotion', ['name' => 'NEWROZ10', 'code' => 'NEWROZ10', 'kind' => 'pct', 'value' => 10, 'min_total' => 20000, 'active' => true], false);
     Ctx::$company = $prev; Ctx::$user = $prevU; Ctx::$perms = $prevP;
 }

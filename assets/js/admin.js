@@ -1,6 +1,7 @@
 // Kaya 21 — administration: one-time access passes, users, roles, sessions, audit, settings, companies, backup
 import { S, t, api, $, $$, esc, money, num, can, modal, toast, fail, table, confirmDlg, dl, LANGS, today } from './core.js';
 import { IND, indName } from './industry.js';
+import { SWATCHES, readImage, applyBrand } from './extras.js';
 
 export const routes = { admin: adminView };
 
@@ -108,18 +109,36 @@ async function settings(host) {
   const f = (k, type = 'text', extra = '') => `<label class="fld"><span>${t(k)}</span><input name="${k}" type="${type}" value="${esc(s[k] ?? '')}" ${extra}></label>`;
   const c = k => `<label class="fld check"><input type="checkbox" name="${k}" ${s[k] ? 'checked' : ''}><span>${t(k === 'allow_negative_stock' ? 'allow_negative' : k)}</span></label>`;
   host.innerHTML = `<div class="page-head"><h1>${t('settings')}</h1><button class="btn primary" id="save">${t('save')}</button></div><form id="sf">
+  <div class="card pad"><h3>🎨 ${t('wz_brand')}</h3><div class="grid2"><div>
+    <label class="fld"><span>${t('logo')}</span><label class="logo-drop" id="lg">${s.logo ? `<img src="${esc(s.logo)}" alt="">` : `<span>＋ ${t('upload')}</span>`}<input type="file" accept="image/*" id="lgf" hidden></label></label>${s.logo ? `<button type="button" class="btn ghost sm" id="lgx">✕ ${t('delete')}</button>` : ''}
+    <label class="fld check"><input type="checkbox" name="receipt_logo" ${s.receipt_logo !== false ? 'checked' : ''}><span>${t('receipt_logo')}</span></label></div>
+    <div><label class="fld"><span>${t('brand_color')}</span><div class="swatches">${SWATCHES.map(c => `<button type="button" class="sw ${s.brand_color === c ? 'on' : ''}" style="--c:${c}" data-c="${c}"></button>`).join('')}<input type="color" name="brand_color" value="${esc(s.brand_color || '#b87333')}"></div></label>
+    <label class="fld"><span>${t('invoice_terms')}</span><textarea name="invoice_terms" rows="4">${esc(s.invoice_terms || '')}</textarea></label></div></div></div>
   <div class="card pad"><h3>${t('general')}</h3><div class="grid-form"><label class="fld"><span>${t('company_name')}</span><input name="company_display" value="${esc(s.company_display)}"></label>${f('phone', 'text', 'dir="ltr"')}${f('address')}<label class="fld"><span>${t('base_currency')}</span><input value="${esc(s.base_currency)}" disabled></label>${f('receipt_header')}${f('receipt_footer')}<label class="fld"><span>${t('receipt')} mm</span><select name="receipt_width"><option ${s.receipt_width == 80 ? 'selected' : ''}>80</option><option ${s.receipt_width == 58 ? 'selected' : ''}>58</option></select></label><label class="fld"><span>${t('currency')}</span><input name="currencies" value="${esc((s.currencies || []).join(', '))}" dir="ltr"></label></div></div>
   <div class="card pad"><h3>${t('sales_rules')}</h3><div class="grid-form">${c('tax_inclusive')}${f('default_tax', 'number')}${c('allow_negative_stock')}${c('block_expired')}${c('require_shift')}${f('points_per', 'number')}${f('expiry_alert_days', 'number')}<label class="fld"><span>${t('service_charge')}</span><input name="service_charge_pct" type="number" value="${s.service_charge_pct || 0}"></label>${f('lock_date', 'date')}<label class="fld"><span>${t('fx_limit')}</span><input name="fx_limit_base" type="number" value="${s.fx_limit_base || 0}"></label><label class="fld"><span>⏰ Work start</span><input name="work_start" type="time" value="${s.work_start || '09:00'}"></label></div></div>
+  <div class="card pad"><h3>🧩 ${t('custom_fields')}</h3><p class="muted sm">${t('custom_fields_d')}</p><div id="cfx"></div></div>
   <div class="card pad"><h3>${t('industries')}</h3><div class="ind-grid">${Object.entries(IND).map(([k, v]) => `<label class="ind-pick ${inds.has(k) ? 'on' : ''}"><input type="checkbox" name="ind" value="${k}" ${inds.has(k) ? 'checked' : ''} hidden><span>${v.icon}</span>${esc(indName(k))}</label>`).join('')}</div></div>
   <div class="card pad"><h3>⚖ ${t('scale')}</h3><div class="grid-form"><label class="fld"><span>Prefix</span><input name="scale_prefix" value="${esc(s.scale_prefix)}" dir="ltr"></label><label class="fld"><span>Item digits</span><input name="scale_item_digits" type="number" value="${s.scale_item_digits}"></label><label class="fld"><span>Value digits</span><input name="scale_value_digits" type="number" value="${s.scale_value_digits}"></label><label class="fld"><span>Value</span><select name="scale_value_type"><option value="weight" ${s.scale_value_type === 'weight' ? 'selected' : ''}>Weight (g)</option><option value="price" ${s.scale_value_type === 'price' ? 'selected' : ''}>Price</option></select></label></div></div>
   <div class="card pad"><h3>🌐 ${t('public_catalog')}</h3>${c('public_catalog')}</div>
   <div class="card pad"><h3>⚙ ${t('companies')}</h3><div class="row gap wrap"><a class="btn ghost" href="#/e/branch">${t('branch')}</a><a class="btn ghost" href="#/e/warehouse">${t('warehouse')}</a><a class="btn ghost" href="#/e/cashbox">${t('cashbox')}</a><a class="btn ghost" href="#/e/table">${t('tables')}</a><a class="btn ghost" href="#/fx">${t('rate')}</a><a class="btn ghost" href="#/integrity">${t('integrity')}</a></div></div></form>`;
   $$('.ind-pick input').forEach(i => i.onchange = () => i.parentElement.classList.toggle('on', i.checked));
+  let logo = s.logo || ''; const cf = JSON.parse(JSON.stringify(s.custom_fields && !Array.isArray(s.custom_fields) ? s.custom_fields : {}));
+  const ENTS = [['product', t('product')], ['customer', t('customer')], ['supplier', t('supplier')], ['employee', t('employees')], ['job', t('jobs')], ['property', 'Property']];
+  const drawCF = () => { $('#cfx').innerHTML = ENTS.map(([e, l]) => `<div class="cf-ent"><b>${esc(l)}</b>${(cf[e] || []).map((f, i) => `<div class="cf-row"><input data-e="${e}" data-i="${i}" data-f="label" value="${esc(f.label)}" placeholder="${t('name')}"><select data-e="${e}" data-i="${i}" data-f="type">${[['text', 'Text'], ['number', '123'], ['date', '📅'], ['bool', '✓/✕'], ['select', '▾ List']].map(([v, n]) => `<option value="${v}" ${f.type === v ? 'selected' : ''}>${n}</option>`).join('')}</select><input data-e="${e}" data-i="${i}" data-f="options" value="${esc(f.options || '')}" placeholder="a, b, c" ${f.type === 'select' ? '' : 'hidden'}><button type="button" class="icon-btn sm" data-cfx="${e}:${i}">✕</button></div>`).join('')}<button type="button" class="btn ghost sm" data-cfa="${e}">＋ ${t('add')}</button></div>`).join(''); };
+  drawCF();
+  $('#cfx').oninput = $('#cfx').onchange = e => { const x = e.target; if (!x.dataset.e) return; const f = cf[x.dataset.e][+x.dataset.i]; f[x.dataset.f] = x.value; if (x.dataset.f === 'label' && !f.fixed) f.key = (x.value.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'f') + '_' + f.id; if (x.dataset.f === 'type') drawCF(); };
+  $('#cfx').onclick = e => { const a = e.target.closest('[data-cfa]'), d = e.target.closest('[data-cfx]'); if (a) { const id = Math.random().toString(36).slice(2, 6); (cf[a.dataset.cfa] = cf[a.dataset.cfa] || []).push({ id, key: 'f_' + id, label: '', type: 'text' }); drawCF(); } if (d) { const [en, i] = d.dataset.cfx.split(':'); cf[en].splice(+i, 1); drawCF(); } };
+  $$('.sw', host).forEach(b => b.onclick = () => { $$('.sw', host).forEach(x => x.classList.toggle('on', x === b)); $('[name=brand_color]').value = b.dataset.c; applyBrand(b.dataset.c); });
+  $('[name=brand_color]').oninput = e => applyBrand(e.target.value);
+  const bindLogo = () => { $('#lgf').onchange = async e => { const f = e.target.files[0]; if (!f) return; logo = await readImage(f, 360); $('#lg').innerHTML = `<img src="${logo}" alt=""><input type="file" accept="image/*" id="lgf" hidden>`; bindLogo(); }; }; bindLogo();
+  $('#lgx') && ($('#lgx').onclick = () => { logo = ''; $('#lg').innerHTML = `<span>✕</span><input type="file" accept="image/*" id="lgf" hidden>`; bindLogo(); });
+  host.__extra = () => ({ logo, custom_fields: Object.fromEntries(Object.entries(cf).map(([k, v]) => [k, v.filter(f => f.label.trim()).map(f => ({ ...f, fixed: true }))])) });
   $('#save').onclick = async () => {
     const F = $('#sf'); const d = {};
-    F.querySelectorAll('input[name],select[name]').forEach(i => { if (i.name === 'ind') return; d[i.name] = i.type === 'checkbox' ? i.checked : i.type === 'number' ? +i.value : i.value; });
+    F.querySelectorAll('input[name],select[name],textarea[name]').forEach(i => { if (i.name === 'ind') return; d[i.name] = i.type === 'checkbox' ? i.checked : i.type === 'number' ? +i.value : i.value; });
     d.currencies = String(d.currencies).split(',').map(x => x.trim().toUpperCase()).filter(Boolean); if (!d.currencies.includes(s.base_currency)) d.currencies.unshift(s.base_currency);
     d.industries = $$('input[name=ind]:checked', F).map(i => i.value);
+    Object.assign(d, host.__extra ? host.__extra() : {});
     try { S.boot.settings = await api('settings_save', { data: d }); toast(t('saved'), 'good'); location.reload(); } catch (e) { fail(e); }
   };
 }

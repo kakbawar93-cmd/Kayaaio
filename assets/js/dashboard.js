@@ -3,6 +3,14 @@ import { IND, indName } from './industry.js';
 
 export const routes = { dash };
 
+function gettingStarted(st) {
+  if (!st || localStorage.getItem('kaya_gs_hide') || !can('admin.settings')) return '';
+  const items = [['branding', st.branding, '🎨', 'gs_brand', '#/admin/settings'], ['products', st.products > 0, '▦', 'gs_products', '#/products'], ['customers', st.customers > 0, '☺', 'gs_customers', '#/parties/customer'],
+    ['rates', st.rates > 0, '💱', 'gs_rates', '#/fx'], ['users', st.users > 1, '👥', 'gs_users', '#/admin/users'], ['sales', st.sales > 0, '⌁', 'gs_sale', '#/pos'], ['passes', st.passes > 0, '🎟', 'gs_pass', '#/admin/passes']];
+  const done = items.filter(i => i[1]).length;
+  if (done === items.length) return '';
+  return `<div class="card pad gs"><div class="card-h"><h3>🚀 ${t('gs_title')} <span class="chip info">${done}/${items.length}</span></h3><button class="icon-btn sm" onclick="localStorage.setItem('kaya_gs_hide','1');this.closest('.gs').remove()">✕</button></div><div class="gs-bar"><i style="width:${done / items.length * 100}%"></i></div><div class="gs-list">${items.map(([k, ok, i, label, href]) => `<a class="gs-i ${ok ? 'ok' : ''}" href="${href}"><span>${ok ? '✓' : i}</span>${esc(t(label))}</a>`).join('')}</div></div>`;
+}
 async function dash(host) {
   const d = await api('report', { name: 'dashboard' });
   const b = S.boot; const inds = (b.settings.industries || []).filter(k => IND[k]);
@@ -10,6 +18,7 @@ async function dash(host) {
   const cashBase = d.cash.cashboxes.reduce((a, c) => a + (c.currency === b.settings.base_currency ? c.balance : 0), 0);
   host.innerHTML = `<div class="page-head"><div><h1>${t('welcome')}، ${esc(b.user.name)}</h1><p class="muted">${esc(b.companies.find(c => c.id === b.company)?.name || '')} · ${new Date().toLocaleDateString(S.lang === 'en' ? 'en-GB' : 'ar-IQ', { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
     <div class="row gap wrap">${can('pos.sell') ? `<a class="btn primary" href="#/pos">⌁ ${t('nav_pos')}</a>` : ''}${can('sales.create') ? `<a class="btn ghost" href="#/doc/new/sale">＋ ${t('t_sale')}</a>` : ''}${can('purchases.create') ? `<a class="btn ghost" href="#/doc/new/purchase">＋ ${t('t_purchase')}</a>` : ''}${can('cash.manage') ? `<a class="btn ghost" href="#/cash?do=expense">＋ ${t('t_expense')}</a>` : ''}</div></div>
+  ${gettingStarted(d.setup)}
   <div class="kpis">${kpi('today_sales', money(d.today), '', 'accent')}${kpi('month_sales', money(d.month), num(d.invoices_month) + ' ' + t('invoices'))}
     ${d.gross_profit != null ? kpi('gross_profit', money(d.gross_profit), '', d.gross_profit >= 0 ? 'good' : 'bad') : ''}${d.net_profit != null ? kpi('net_profit', money(d.net_profit), '', d.net_profit >= 0 ? 'good' : 'bad') : ''}
     ${kpi('receivables', money(d.ar))}${kpi('payables', money(d.ap))}${kpi('cash_positions', money(cashBase))}${kpi('open_jobs', num(d.open_jobs))}</div>

@@ -8,17 +8,20 @@ import * as finance from './finance.js';
 import * as industry from './industry.js';
 import * as admin from './admin.js';
 import * as dash from './dashboard.js';
+import * as extras from './extras.js';
+import { applyBrand, bell, SWATCHES, readImage } from './extras.js';
 
-const ROUTES = { ...dash.routes, ...pos.routes, ...docs.routes, ...masters.routes, ...finance.routes, ...industry.routes, ...admin.routes };
+const ROUTES = { ...dash.routes, ...pos.routes, ...docs.routes, ...masters.routes, ...finance.routes, ...industry.routes, ...admin.routes, ...extras.routes };
 
 const NAV = () => [
   { k: 'nav_dashboard', i: '◈', to: 'dash', p: ['dashboard.view'] },
   { k: 'nav_pos', i: '⌁', to: 'pos', p: ['pos.sell'], hot: true },
-  { k: 'nav_sales', i: '↗', p: ['sales.view', 'pos.sell'], kids: [['invoices', 'docs/sales'], ['quotes', 'docs/quotes'], ['orders', 'docs/orders'], ['returns', 'docs/returns'], ['installments', 'e/installment'], ['promotions', 'e/promotion'], ['shifts', 'shifts']] },
+  { k: 'calendar', i: '▦', to: 'calendar', p: ['dashboard.view', 'sales.view', 'industry.use'] },
+  { k: 'nav_sales', i: '↗', p: ['sales.view', 'pos.sell'], kids: [['invoices', 'docs/sales'], ['quotes', 'docs/quotes'], ['orders', 'docs/orders'], ['returns', 'docs/returns'], ['installments', 'e/installment'], ['giftcards', 'giftcards'], ['promotions', 'e/promotion'], ['shifts', 'shifts']] },
   { k: 'nav_crm', i: '☺', p: ['customers.view'], kids: [['customers', 'parties/customer'], ['leads', 'kanban/lead'], ['tickets', 'e/ticket'], ['campaigns', 'campaigns']] },
   { k: 'nav_purchases', i: '↙', p: ['purchases.view', 'suppliers.view'], kids: [['purchase_invoices', 'docs/purchases'], ['pos_orders', 'docs/po'], ['suppliers', 'parties/supplier']] },
   { k: 'nav_inventory', i: '▦', p: ['inventory.view'], kids: [['products', 'products'], ['categories', 'e/category'], ['stock', 'stock'], ['batches', 'batches'], ['transfers', 'docs/transfers'], ['adjustments', 'count'], ['serial_lookup', 'serial'], ['labels', 'labels']] },
-  { k: 'nav_finance', i: '◎', p: ['cash.view', 'accounting.view'], kids: [['cash', 'cash'], ['fx', 'fx'], ['expenses', 'docs/money'], ['coa', 'coa'], ['journal', 'journal'], ['ledger', 'ledger'], ['trial_balance', 'rep/trial_balance'], ['pl', 'rep/pl'], ['balance_sheet', 'rep/balance_sheet'], ['aging', 'aging'], ['integrity', 'integrity']] },
+  { k: 'nav_finance', i: '◎', p: ['cash.view', 'accounting.view'], kids: [['cash', 'cash'], ['fx', 'fx'], ['expenses', 'docs/money'], ['assets_t', 'assets'], ['coa', 'coa'], ['journal', 'journal'], ['ledger', 'ledger'], ['trial_balance', 'rep/trial_balance'], ['pl', 'rep/pl'], ['balance_sheet', 'rep/balance_sheet'], ['aging', 'aging'], ['integrity', 'integrity']] },
   { k: 'nav_industries', i: '⬡', p: ['industry.use'], kids: (S.boot?.settings?.industries || []).filter(k => IND[k]).map(k => [indName(k), 'ind/' + k, IND[k].icon]).concat([['jobs', 'jobs'], ['kds', 'kds']]) },
   { k: 'nav_hr', i: '♙', p: ['hr.view'], kids: [['employees', 'e/employee'], ['attendance', 'attendance'], ['leave', 'e/leave'], ['payroll', 'payroll']] },
   { k: 'nav_reports', i: '▤', p: ['reports.view'], kids: [['sales_analytics', 'rep/sales'], ['stock', 'stock'], ['aging', 'aging'], ['pl', 'rep/pl'], ['shifts', 'shifts']] },
@@ -39,7 +42,8 @@ async function start() {
   const pm = location.hash.match(/^#\/pass\/([A-Z0-9-]+)/i);
   if (!S.token) {
     let st; try { st = await api('status'); } catch (e) { app.innerHTML = `<div class="center-screen"><div class="card pad"><h2>Kaya 21</h2><p>${esc(errText(e))}</p><button class="btn primary" onclick="location.reload()">↻</button></div></div>`; return; }
-    if (!st.installed) return installScreen();
+    S.status = st; if (st.brand?.color) applyBrand(st.brand.color);
+    if (!st.installed) return installScreen(st);
     return loginScreen(pm ? pm[1] : '');
   }
   try { S.boot = await api('boot'); }
@@ -47,7 +51,7 @@ async function start() {
     if (e.code === 'network') { const c = localStorage.getItem('kaya_boot'); if (c) { S.boot = JSON.parse(c); toast(t('offline_q'), 'warn'); } else { app.innerHTML = `<div class="center-screen"><p>${t('err_network')}</p></div>`; return; } }
     else { S.token = ''; localStorage.removeItem('kaya_token'); return loginScreen(); }
   }
-  localStorage.setItem('kaya_boot', JSON.stringify(S.boot));
+  localStorage.setItem('kaya_boot', JSON.stringify(S.boot)); applyBrand(S.boot.settings.brand_color);
   if (pm) location.hash = '#/dash';
   shell(); route(); pos.syncQueue(); setInterval(pos.syncQueue, 20000);
 }
@@ -55,12 +59,12 @@ async function start() {
 // ---------------- screens ----------------
 function langPicker() { return `<div class="lang-pick">${LANGS.map(l => `<button class="${S.lang === l.code ? 'on' : ''}" data-lang="${l.code}">${l.name}</button>`).join('')}</div>`; }
 function bindLang(root, redraw) { $$('[data-lang]', root).forEach(b => b.onclick = () => { setLang(b.dataset.lang); redraw(); }); }
-function brand() { return `<div class="brand-lockup"><span class="logo-k"><svg viewBox="0 0 40 40"><rect width="40" height="40" rx="10" fill="var(--ink)"/><path d="M12 9v22M12 21l11-12M15.5 18.5 25 31" stroke="var(--panel)" stroke-width="3.6" stroke-linecap="square" fill="none"/><rect x="24" y="6" width="7" height="7" fill="var(--copper)"/></svg></span><span><b>Kaya<span class="cu">PC</span></b><small>کایا پی سی</small></span></div>`; }
+function brand() { const L = S.boot?.settings?.logo || S.status?.brand?.logo; const N = S.boot?.settings?.company_display || S.status?.brand?.name; if (L) return `<div class="brand-lockup custom"><img class="brand-logo" src="${esc(L)}" alt=""><span><b>${esc(N || 'Kaya')}</b><small>Kaya POS & ERP 21</small></span></div>`; return `<div class="brand-lockup"><span class="logo-k"><svg viewBox="0 0 40 40"><rect width="40" height="40" rx="10" fill="var(--ink)"/><path d="M12 9v22M12 21l11-12M15.5 18.5 25 31" stroke="var(--panel)" stroke-width="3.6" stroke-linecap="square" fill="none"/><rect x="24" y="6" width="7" height="7" fill="var(--copper)"/></svg></span><span><b>Kaya<span class="cu">PC</span></b><small>کایا پی سی</small></span></div>`; }
 
 function loginScreen(code = '') {
   const app = $('#app');
   const draw = () => {
-    app.innerHTML = `<div class="auth"><div class="auth-art"><div>${brand()}<h1>${t('app_name')}</h1><p>${t('tagline')}</p><ul class="auth-feats"><li>⌁ POS · ${t('nav_inventory')} · ${t('nav_finance')}</li><li>⬡ 22 ${t('industries')}</li><li>⇄ IQD · USD · EUR · TRY</li><li>⟲ Offline-ready</li></ul></div><small>www.kayapc.org · 0770 123 2180</small></div>
+    app.innerHTML = `<div class="auth"><div class="auth-art"><div>${brand()}<h1>${t('app_name')}</h1><p>${t('tagline')}</p><ul class="auth-feats"><li>⌁ POS · ${t('nav_inventory')} · ${t('nav_finance')}</li><li>⬡ 22 ${t('industries')}</li><li>⇄ IQD · USD · EUR · TRY</li><li>⟲ Offline-ready</li></ul></div><small>${esc(S.status?.brand?.phone || '')} · Kaya POS & ERP 21 · kayapc.org</small></div>
     <div class="auth-form">${langPicker()}<div class="card pad"><div class="seg" role="tablist"><button class="on" data-tab="pw">${t('login')}</button><button data-tab="code">${t('access_code')}</button></div>
       <form id="f-pw"><label class="fld"><span>${t('username')}</span><input name="u" autocomplete="username" required dir="ltr"></label><label class="fld"><span>${t('password')}</span><input name="p" type="password" autocomplete="current-password" required dir="ltr"></label><button class="btn primary block">${t('login')}</button></form>
       <form id="f-code" hidden><p class="muted">${t('have_code')}</p><label class="fld"><span>${t('access_code')}</span><input name="c" required dir="ltr" class="code-input" placeholder="XXXXX-XXXXX" value="${esc(code)}"></label><button class="btn primary block">${t('login')}</button></form>
@@ -80,28 +84,56 @@ function passEnded() {
   $('#app').innerHTML = `<div class="center-screen"><div class="card pad ended">${brand()}<h2>⏱ ${t('pass_ended_t')}</h2><p>${t('pass_ended_d')}</p><div class="row gap center"><a class="btn primary" href="https://wa.me/9647701232180" target="_blank" rel="noopener">WhatsApp 0770 123 2180</a><a class="btn ghost" href="https://www.kayapc.org" target="_blank" rel="noopener">kayapc.org</a></div><button class="btn ghost sm" onclick="location.hash='';location.reload()">${t('login')}</button></div></div>`;
 }
 
-function installScreen() {
-  const app = $('#app'); const picked = new Set(['retail']);
+function installScreen(st = {}) {
+  const app = $('#app');
+  const W = { step: 0, key: '', company: '', phone: '', city: '', address: '', base: 'IQD', logo: '', color: '#b87333', footer: 'سوپاس بۆ کڕینەکەت', inds: new Set(['retail']), name: '', username: '', password: '', password2: '', demo: true };
+  const steps = [['🔑', 'wz_key'], ['🏢', 'wz_business'], ['🎨', 'wz_brand'], ['⬡', 'industries'], ['👤', 'wz_owner'], ['✓', 'wz_review']];
+  const needKey = st.needs_key !== false;
+  if (!needKey) W.step = 1;
+  const field = (k, label, attrs = '') => `<label class="fld"><span>${label}</span><input data-w="${k}" value="${esc(W[k])}" ${attrs}></label>`;
+  const body = () => {
+    switch (W.step) {
+      case 0: return `<p class="muted">${t('wz_key_d')}</p><label class="fld"><span>🔑 ${t('setup_key')}</span><input data-w="key" value="${esc(W.key)}" dir="ltr" class="code-input" placeholder="KAYA-XXXXXXXX-XXXXXXXX" autocomplete="off" autofocus></label>`;
+      case 1: return `<div class="grid-form">${field('company', t('company_name'), 'required autofocus')}${field('phone', t('phone'), 'dir="ltr" inputmode="tel" placeholder="0750 000 0000"')}${field('city', t('city'), 'placeholder="هەولێر"')}${field('address', t('address'))}<label class="fld"><span>${t('base_currency')}</span><select data-w="base">${['IQD', 'USD', 'EUR', 'TRY'].map(c => `<option ${W.base === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label></div>`;
+      case 2: return `<div class="grid2"><div><label class="fld"><span>${t('logo')}</span><label class="logo-drop">${W.logo ? `<img src="${esc(W.logo)}" alt="">` : `<span>＋ ${t('upload')}</span>`}<input type="file" accept="image/*" id="w-logo" hidden></label></label>${W.logo ? `<button class="btn ghost sm" id="w-nologo">✕</button>` : ''}
+        <label class="fld"><span>${t('brand_color')}</span><div class="swatches">${SWATCHES.map(c => `<button type="button" class="sw ${W.color === c ? 'on' : ''}" style="--c:${c}" data-c="${c}"></button>`).join('')}<input type="color" data-w="color" value="${W.color}"></div></label>
+        ${field('footer', t('receipt_footer'))}</div><div><small class="muted">${t('preview')}</small><div class="wz-preview" style="--copper:${W.color}"><div class="wzp-top">${W.logo ? `<img src="${esc(W.logo)}">` : `<span class="wzp-k">K</span>`}<b>${esc(W.company || 'KayaPC')}</b></div><div class="wzp-btn">⌁ ${t('nav_pos')}</div><div class="wzp-kpi"><small>${t('today_sales')}</small><b>1,250,000 ${W.base}</b></div><div class="rcpt wzp-r"><div class="r-c">${W.logo ? `<img class="r-logo" src="${esc(W.logo)}">` : ''}<b>${esc(W.company || '')}</b><small dir="ltr">${esc(W.phone)}</small></div><div class="r-tot"><div class="r-g"><span>${t('total')}</span><b>25,000</b></div></div><div class="r-c"><small>${esc(W.footer)}</small></div></div></div></div></div>`;
+      case 3: return `<p class="muted">${t('choose_industries')}</p><div class="ind-grid">${Object.entries(IND).map(([k, v]) => `<button type="button" class="ind-pick ${W.inds.has(k) ? 'on' : ''}" data-k="${k}"><span>${v.icon}</span>${esc(indName(k))}</button>`).join('')}</div><div class="row gap"><button type="button" class="btn ghost sm" id="w-all">✓ ${t('all')}</button><button type="button" class="btn ghost sm" id="w-none">✕</button></div>`;
+      case 4: return `<div class="grid-form">${field('name', t('your_name'), 'required autofocus')}${field('username', t('username'), 'dir="ltr" autocomplete="username" required minlength="3"')}<label class="fld"><span>${t('password')} (8+)</span><input data-w="password" type="password" value="${esc(W.password)}" dir="ltr" autocomplete="new-password"></label><label class="fld"><span>${t('password')} ✓</span><input data-w="password2" type="password" value="${esc(W.password2)}" dir="ltr" autocomplete="new-password"></label></div><div class="pw-meter"><i style="width:${Math.min(100, W.password.length * 8)}%;background:${W.password.length >= 12 ? 'var(--good)' : W.password.length >= 8 ? 'var(--warn)' : 'var(--bad)'}"></i></div>
+        <label class="fld check"><input type="checkbox" data-w="demo" ${W.demo ? 'checked' : ''}><span>${t('with_demo')}</span></label>`;
+      case 5: return `<div class="wz-sum">${W.logo ? `<img src="${esc(W.logo)}">` : ''}<dl><dt>${t('company_name')}</dt><dd>${esc(W.company)}</dd><dt>${t('phone')}</dt><dd dir="ltr">${esc(W.phone || '—')}</dd><dt>${t('base_currency')}</dt><dd>${W.base}</dd><dt>${t('industries')}</dt><dd>${[...W.inds].map(k => IND[k].icon + ' ' + esc(indName(k))).join(' · ')}</dd><dt>${t('username')}</dt><dd dir="ltr">${esc(W.username)}</dd><dt>${t('with_demo')}</dt><dd>${W.demo ? '✓' : '✕'}</dd></dl></div>`;
+    }
+  };
+  const valid = () => {
+    if (W.step === 0 && !/^KAYA-/i.test(W.key.trim())) return t('err_setup_key_invalid');
+    if (W.step === 1 && !W.company.trim()) return t('company_name') + ' *';
+    if (W.step === 3 && !W.inds.size) return t('choose_industries');
+    if (W.step === 4) { if (!W.name.trim() || W.username.trim().length < 3) return t('username') + ' *'; if (W.password.length < 8) return t('password') + ' (8+)'; if (W.password !== W.password2) return t('wz_pw_match'); }
+    return '';
+  };
   const draw = () => {
-    app.innerHTML = `<div class="install">${langPicker()}<div class="card pad"><div class="row">${brand()}</div><h2>${t('install_t')}</h2><p class="muted">${t('install_d')}</p>
-    <form id="inst"><div class="grid-form">
-      <label class="fld" style="grid-column:1/-1"><span>🔑 ${t('setup_key')}</span><input name="setup_key" required dir="ltr" class="code-input" placeholder="KAYA-XXXXXXXX-XXXXXXXX" autocomplete="off"></label>
-      <label class="fld"><span>${t('company_name')}</span><input name="company" required value="KayaPC"></label>
-      <label class="fld"><span>${t('base_currency')}</span><select name="base"><option>IQD</option><option>USD</option><option>EUR</option><option>TRY</option></select></label>
-      <label class="fld"><span>${t('your_name')}</span><input name="name" required></label>
-      <label class="fld"><span>${t('username')}</span><input name="username" required minlength="3" dir="ltr" autocomplete="username"></label>
-      <label class="fld"><span>${t('password')} (8+)</span><input name="password" type="password" required minlength="8" dir="ltr" autocomplete="new-password"></label>
-      <label class="fld check"><input type="checkbox" name="demo" checked><span>${t('with_demo')}</span></label></div>
-      <h4>${t('choose_industries')}</h4><div class="ind-grid">${Object.entries(IND).map(([k, v]) => `<button type="button" class="ind-pick ${picked.has(k) ? 'on' : ''}" data-k="${k}"><span>${v.icon}</span>${esc(indName(k))}</button>`).join('')}</div>
-      <button class="btn primary block lg">${t('start')} →</button><p class="err" id="ierr"></p></form></div></div>`;
+    app.innerHTML = `<div class="install">${langPicker()}<div class="card pad wz"><div class="row between wrap gap">${brand()}<span class="chip info">v${esc(st.version || '')}</span></div><h2>${t('install_t')}</h2><p class="muted">${t('install_d')}</p>
+      <ol class="wz-steps">${steps.map(([i, k], n) => `<li class="${n === W.step ? 'on' : n < W.step ? 'done' : ''}"><span>${n < W.step ? '✓' : i}</span><small>${t(k)}</small></li>`).join('')}</ol>
+      <form id="wz" autocomplete="off"><div class="wz-body">${body()}</div><p class="err" id="werr"></p>
+      <div class="row between"><button type="button" class="btn ghost" id="wb" ${W.step === (needKey ? 0 : 1) ? 'disabled' : ''}>‹ ${t('back')}</button><button class="btn primary lg" id="wn">${W.step === 5 ? '🚀 ' + t('start') : t('next') + ' ›'}</button></div></form></div></div>`;
     bindLang(app, draw);
-    $$('.ind-pick').forEach(b => b.onclick = () => { picked.has(b.dataset.k) ? picked.delete(b.dataset.k) : picked.add(b.dataset.k); b.classList.toggle('on'); });
-    $('#inst').onsubmit = async e => {
-      e.preventDefault(); const f = e.target; const btn = $('button.lg', f); btn.disabled = true; btn.textContent = t('loading');
-      try { const r = await api('install', { setup_key: f.setup_key.value, company: f.company.value, base_currency: f.base.value, name: f.name.value, username: f.username.value, password: f.password.value, demo: f.demo.checked, industries: [...picked], lang: S.lang });
-        S.token = r.token; localStorage.setItem('kaya_token', r.token); location.hash = '#/dash'; start(); }
-      catch (er) { $('#ierr').textContent = errText(er); btn.disabled = false; btn.textContent = t('start'); }
+    $$('[data-w]', app).forEach(i => i.addEventListener(i.type === 'checkbox' ? 'change' : 'input', () => { W[i.dataset.w] = i.type === 'checkbox' ? i.checked : i.value; if (['color', 'password'].includes(i.dataset.w) || (W.step === 2 && i.dataset.w === 'footer')) { const pos = i.selectionStart; draw(); const n = $(`[data-w="${i.dataset.w}"]`); n && n.focus(); try { n.setSelectionRange(pos, pos); } catch {} } }));
+    $$('.sw', app).forEach(b => b.onclick = () => { W.color = b.dataset.c; draw(); });
+    $$('.ind-pick', app).forEach(b => b.onclick = () => { W.inds.has(b.dataset.k) ? W.inds.delete(b.dataset.k) : W.inds.add(b.dataset.k); b.classList.toggle('on'); });
+    $('#w-all') && ($('#w-all').onclick = () => { Object.keys(IND).forEach(k => W.inds.add(k)); draw(); }); $('#w-none') && ($('#w-none').onclick = () => { W.inds.clear(); draw(); });
+    $('#w-logo') && ($('#w-logo').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { W.logo = await readImage(f, 360); draw(); } catch { toast(t('error'), 'bad'); } });
+    $('#w-nologo') && ($('#w-nologo').onclick = () => { W.logo = ''; draw(); });
+    $('#wb').onclick = () => { W.step--; draw(); };
+    $('#wz').onsubmit = async e => {
+      e.preventDefault(); const er = valid(); if (er) { $('#werr').textContent = er; return; }
+      if (W.step < 5) { W.step++; draw(); return; }
+      const btn = $('#wn'); btn.disabled = true; btn.textContent = t('loading');
+      try {
+        const r = await api('install', { setup_key: W.key.trim(), company: W.company.trim(), phone: W.phone, city: W.city, address: W.address, base_currency: W.base, logo: W.logo, brand_color: W.color, receipt_footer: W.footer, receipt_header: '', name: W.name.trim(), username: W.username.trim(), password: W.password, demo: W.demo, industries: [...W.inds], lang: S.lang });
+        S.token = r.token; localStorage.setItem('kaya_token', r.token); localStorage.removeItem('kaya_gs_hide'); location.hash = '#/dash'; start();
+      } catch (er2) { if (er2.code === 'setup_key_invalid') W.step = 0; draw(); $('#werr').textContent = errText(er2); }
     };
+    setTimeout(() => $('[autofocus]', app)?.focus(), 30);
   };
   draw();
 }
@@ -116,7 +148,7 @@ function shell() {
     <div class="main"><header class="top">
       <button class="icon-btn only-m" id="menu">☰</button>
       <button class="cmd" id="cmd">⌕ <span>${t('command')}</span></button><div class="grow"></div>
-      <span id="net" class="net"></span>
+      <span id="net" class="net"></span><button class="icon-btn bell" id="bell" title="${t('notifications')}">🔔</button>
       <select id="lang-sw" class="mini">${LANGS.map(l => `<option value="${l.code}" ${S.lang === l.code ? 'selected' : ''}>${l.name}</option>`).join('')}</select>
       <button class="icon-btn" id="theme" title="${t('theme')}">${S.theme === 'dark' ? '☀' : '☾'}</button>
       <button class="user-btn" id="userbtn"><span class="avatar">${esc(Array.from(b.user.name || '?')[0])}</span><span class="hide-s">${esc(b.user.name)}</span></button>
@@ -126,11 +158,11 @@ function shell() {
   drawNav();
   $('#menu').onclick = () => $('#side').classList.add('open'); $('#side-x').onclick = () => $('#side').classList.remove('open');
   $('#lang-sw').onchange = e => { setLang(e.target.value); shell(); route(); };
-  $('#theme').onclick = () => { setTheme(S.theme === 'dark' ? 'light' : 'dark'); $('#theme').textContent = S.theme === 'dark' ? '☀' : '☾'; };
+  $('#theme').onclick = () => { setTheme(S.theme === 'dark' ? 'light' : 'dark'); applyBrand(S.boot.settings.brand_color); $('#theme').textContent = S.theme === 'dark' ? '☀' : '☾'; };
   $('#co-sw') && ($('#co-sw').onchange = async e => { await api('switch_company', { company: e.target.value }); S.cache = {}; location.hash = '#/dash'; start(); });
   $('#userbtn').onclick = userMenu; $('#cmd').onclick = palette;
   document.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); palette(); } };
-  renderNet();
+  renderNet(); bell();
   if (b.pass) passTimer();
 }
 function drawNav() {

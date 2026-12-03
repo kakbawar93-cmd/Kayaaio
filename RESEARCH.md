@@ -17,7 +17,10 @@ This is a scoped benchmark, not a literal "top 100" survey. It looked at the sys
 | Shift open/close, expected vs counted, Z-report | ✅ |
 | Discount limits per role, price override permission, coupons | ✅ |
 | Credit sales, credit limits, installments | ✅ |
-| Loyalty points, birthday/segment campaigns | ✅ points + WhatsApp segments, gift cards ⏭ |
+| Loyalty points, birthday/segment campaigns | ✅ points + WhatsApp segments |
+| Gift cards / store credit (closed-loop) | ✅ 21.2 |
+| Notifications centre, calendar | ✅ 21.2 |
+| Guided setup wizard + branding + custom fields | ✅ 21.2 |
 | Multi-company, multi-branch, multi-warehouse, demo company | ✅ |
 | Weighted average costing, landed cost allocation | ✅ |
 | Batch / expiry with **FEFO** + expired blocking | ✅ |
@@ -43,7 +46,8 @@ This is a scoped benchmark, not a literal "top 100" survey. It looked at the sys
 | Role matrix, sessions, forced logout, audit trail | ✅ |
 | Backup / restore | ✅ |
 | AI assistant | ◐ rule-based insights now, LLM assistant ⏭ |
-| Multi-level BOM, MRP, QMS, fixed-asset depreciation runs | ⏭ |
+| Fixed-asset depreciation runs | ✅ 21.2 |
+| Multi-level BOM, MRP, QMS | ⏭ |
 | Native mobile apps | ◐ installable PWA |
 
 ## Positioning vs local competitors
@@ -53,7 +57,7 @@ This is a scoped benchmark, not a literal "top 100" survey. It looked at the sys
 ## Recommended roadmap (next releases)
 1. Live payment APIs (FIB, ZainCash, Qi) plus auto-reconciliation.
 2. WhatsApp Business API notifications (invoices, due installments, job ready).
-3. Gift cards and stored value. Multi-level BOM and production orders.
-4. Fixed-asset depreciation runs. Recurring lease and subscription billing.
+3. Multi-level BOM and production orders.
+4. Recurring lease and subscription billing.
 5. LLM assistant ("ask in Kurdish") bound to user permissions, read-only by default.
 6. Android wrapper (Capacitor).

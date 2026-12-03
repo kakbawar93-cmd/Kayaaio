@@ -2,7 +2,7 @@
 // Kaya POS & ERP 21 AIO — core: config, DB, helpers, auth, permissions
 declare(strict_types=1);
 
-const KAYA_VERSION = '21.1.1';
+const KAYA_VERSION = '21.2.0';
 date_default_timezone_set('Asia/Baghdad');
 
 function cfg(string $k, $def = null) {
@@ -145,7 +145,7 @@ function default_settings(): array {
         'require_shift' => false, 'points_per' => 10000, 'industries' => ['retail'], 'primary_industry' => 'retail',
         'receipt_header' => '', 'receipt_footer' => 'سوپاس بۆ کڕینەکەت', 'receipt_width' => 80,
         'scale_prefix' => '21', 'scale_item_digits' => 5, 'scale_value_digits' => 5, 'scale_value_type' => 'weight',
-        'gold_rates' => ['24' => 0, '22' => 0, '21' => 0, '18' => 0], 'fx_board' => [],
+        'logo' => '', 'invoice_terms' => '', 'receipt_logo' => true, 'custom_fields' => new stdClass(), 'gold_rates' => ['24' => 0, '22' => 0, '21' => 0, '18' => 0], 'fx_board' => [],
         'service_charge_pct' => 0, 'expiry_alert_days' => 60, 'brand_color' => '#b87333', 'company_display' => '',
         'phone' => '', 'address' => '', 'public_catalog' => false, 'numbering' => [],
     ];
@@ -163,7 +163,7 @@ function next_no(string $type): string {
     $prefix = ['sale' => 'INV', 'sale_return' => 'SRN', 'purchase' => 'PUR', 'purchase_return' => 'PRN', 'quote' => 'QT',
         'order' => 'SO', 'po' => 'PO', 'transfer' => 'TRF', 'adjustment' => 'ADJ', 'payment_in' => 'RCV', 'payment_out' => 'PAY',
         'expense' => 'EXP', 'journal' => 'JV', 'cash_transfer' => 'CTR', 'cash_in' => 'CIN', 'cash_out' => 'COUT',
-        'fx_deal' => 'FX', 'opening_stock' => 'OPN', 'kot' => 'KOT', 'payroll' => 'PRL'][$type] ?? strtoupper(substr($type, 0, 3));
+        'fx_deal' => 'FX', 'opening_stock' => 'OPN', 'kot' => 'KOT', 'payroll' => 'PRL', 'giftcard_issue' => 'GC', 'depreciation' => 'DEP'][$type] ?? strtoupper(substr($type, 0, 3));
     $key = 'seq:' . cid() . ':' . $type;
     $n = (int)val('SELECT v FROM meta WHERE k=?', [$key]);
     $n++;
@@ -214,7 +214,8 @@ function rec_save(string $entity, array $data, bool $audit = true): array {
 function rec_list(string $entity, string $qs = '', int $limit = 2000): array {
     $p = [cid(), $entity]; $w = '';
     if ($qs !== '') { $w = ' AND (label LIKE ? OR data LIKE ?)'; $p[] = "%$qs%"; $p[] = "%$qs%"; }
-    $rows = all("SELECT id, data, updated_at FROM records WHERE company_id=? AND entity=? AND deleted=0$w ORDER BY label LIMIT $limit", $p);
+    $ord = in_array($entity, ['warehouse', 'branch', 'cashbox', 'table'], true) ? 'created_at, id' : 'label';
+    $rows = all("SELECT id, data, updated_at FROM records WHERE company_id=? AND entity=? AND deleted=0$w ORDER BY $ord LIMIT $limit", $p);
     return array_map(function ($r) { $d = jdec($r['data']); $d['id'] = $r['id']; $d['_updated'] = $r['updated_at']; return $d; }, $rows);
 }
 function scrub(string $entity, array $d): array {

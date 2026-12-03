@@ -22,7 +22,9 @@ try {
     switch ($r) {
         // ---------- public ----------
         case 'status':
-            out(['installed' => installed(), 'version' => KAYA_VERSION, 'driver' => cfg('db_driver'), 'needs_key' => cfg('setup_key_hash', 'x') !== '']);
+            $brand = null;
+            if (installed()) { $co = one('SELECT id, name FROM companies WHERE is_demo=0 ORDER BY created_at LIMIT 1'); if ($co) { $s = settings($co['id']); $brand = ['name' => $s['company_display'] ?: $co['name'], 'logo' => $s['logo'], 'color' => $s['brand_color'], 'phone' => $s['phone']]; } }
+            out(['installed' => installed(), 'version' => KAYA_VERSION, 'driver' => cfg('db_driver'), 'needs_key' => cfg('setup_key_hash', 'x') !== '', 'brand' => $brand]);
         case 'install':
             if (installed()) fail('already_installed', 409); // never re-asks for a first admin once users exist
             // the public installer needs the setup key (only its SHA-256 is stored here) — override with 'setup_key_hash' in config.php or '' to disable
@@ -38,6 +40,9 @@ try {
             $uid = uid();
             ins('users', ['id' => $uid, 'username' => $u, 'name' => trim((string)($in['name'] ?? $u)), 'pass_hash' => password_hash($pw, PASSWORD_DEFAULT), 'role_id' => 'owner',
                 'company_ids' => jd(array_values(array_filter([$cid, $demo]))), 'lang' => (string)($in['lang'] ?? 'ckb'), 'active' => 1, 'created_at' => now(), 'failed' => 0]);
+            $brandSet = array_filter(['logo' => substr((string)($in['logo'] ?? ''), 0, 400000), 'brand_color' => preg_match('/^#[0-9a-f]{6}$/i', (string)($in['brand_color'] ?? '')) ? $in['brand_color'] : null, 'phone' => (string)($in['phone'] ?? '')]);
+            set_settings(array_merge($brandSet, array_filter(['address' => trim(($in['address'] ?? '') . ' ' . ($in['city'] ?? '')), 'receipt_footer' => (string)($in['receipt_footer'] ?? ''), 'receipt_header' => (string)($in['receipt_header'] ?? '')])), $cid);
+            if ($demo) set_settings($brandSet, $demo);
             try { if ($demo) seed_demo($demo, $uid); } catch (Throwable $e) { db()->rollBack(); throw $e; }
             Ctx::$company = $cid; Ctx::$user = one('SELECT * FROM users WHERE id=?', [$uid]);
             audit('install', 'system', '', ['company' => $cid]);
@@ -245,6 +250,8 @@ try {
             break;
 
         // ---------- shifts ----------
+        case 'notifications':
+            out(rpt_notifications());
         case 'shift_open':
             if (one("SELECT 1 FROM shifts WHERE company_id=? AND user_id=? AND status='open'", [cid(), Ctx::$user['id']])) fail('shift_already_open');
             $id = uid();
@@ -335,6 +342,8 @@ try {
         case 'settings_save':
             need('admin.settings');
             $d = (array)$in['data']; unset($d['base_currency']);
+            if (isset($d['logo']) && strlen((string)$d['logo']) > 400000) fail('logo_too_large');
+            if (isset($d['brand_color']) && !preg_match('/^#[0-9a-f]{6}$/i', (string)$d['brand_color'])) unset($d['brand_color']);
             if (isset($d['industries'])) $d['industries'] = array_values(array_intersect((array)$d['industries'], array_keys(INDUSTRIES)));
             set_settings($d); audit('settings', 'settings', cid(), array_keys($d)); out(settings());
         case 'company_save':

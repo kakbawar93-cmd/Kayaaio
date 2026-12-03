@@ -157,7 +157,12 @@ function scan(code) {
     p = P.products.find(x => x.plu === item || (x.plu && x.plu.padStart(id, '0') === item));
     if (p) { const pr = unitPrice(p); const qty = s.scale_value_type === 'price' ? Math.round(val / pr * 1000) / 1000 : val / 1000; addProduct(p, qty); return true; }
   }
+  if (/^\d{6,14}$/.test(code) && can('products.edit')) { quickCreate(code); return true; }
   return false;
+}
+async function quickCreate(barcode) {
+  const m = modal('＋ ' + t('product') + ' · ' + barcode, `<p class="muted">${t('qc_d')}</p><div class="grid-form"><label class="fld" style="grid-column:1/-1"><span>${t('name')}</span><input id="n" autofocus></label><label class="fld"><span>${t('price')}</span><input id="p" type="number" step="any"></label>${can('cost.view') ? `<label class="fld"><span>${t('cost')}</span><input id="c" type="number" step="any"></label>` : ''}${can('inventory.adjust') ? `<label class="fld"><span>${t('on_hand')}</span><input id="q" type="number" step="any" value="1"></label>` : ''}<label class="fld"><span>${t('category')}</span><input id="cat" list="qc-cats"><datalist id="qc-cats">${P.cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label></div>`, { foot: `<button class="btn primary" id="ok">${t('save')} + ${t('add')}</button>` });
+  m.$('#ok').onclick = async () => { const name = m.$('#n').value.trim(); if (!name) return; try { const pr = await api('save', { entity: 'product', data: { name, barcode, sku: barcode, price: +m.$('#p').value || 0, cost: +(m.$('#c')?.value || 0), category: m.$('#cat').value, type: 'stock', track: 'none', unit: 'دانە', active: true } }); const q = +(m.$('#q')?.value || 0); if (q > 0) await api('post', { doc: { type: 'opening_stock', warehouse_id: P.wh, lines: [{ product_id: pr.id, qty: q, price: +(m.$('#c')?.value || 0) }], client_uuid: uuid() } }); invalidate('product'); pr._stock = q; P.products.unshift(pr); m.close(); addProduct(pr); renderGrid(); } catch (e) { fail(e); } };
 }
 let actx; function beep() { try { actx = actx || new AudioContext(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 1150; g.gain.value = 0.04; o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.06); } catch {} }
 
@@ -254,10 +259,11 @@ function payDlg() {
   const c = P.cart; if (!c.lines.length) return;
   const T = totals(); const b = S.boot;
   const boxes = b.cashboxes; const rows = [];
+  const rowRate = r => { if (r.gc) return 1; const bx = boxes.find(x => x.id === r.box); return bx.currency === base() ? 1 : rateOf(bx.currency); };
   const needRx = c.lines.some(l => l.rx), needAge = c.lines.some(l => l.age);
   const keepPrint = localStorage.getItem('kaya_print') !== '0';
   const m = modal(t('pay') + ' · ' + money(T.total), `<div class="pay">
-    <div class="pay-boxes">${boxes.map(x => `<button class="pbox" data-box="${x.id}"><b>${esc(x.name)}</b><small>${esc(x.currency)} ${x.kind && x.kind !== 'cash' ? '· ' + esc(x.kind) : ''}</small></button>`).join('')}</div>
+    <div class="pay-boxes">${boxes.map(x => `<button class="pbox" data-box="${x.id}"><b>${esc(x.name)}</b><small>${esc(x.currency)} ${x.kind && x.kind !== 'cash' ? '· ' + esc(x.kind) : ''}</small></button>`).join('')}<button class="pbox gcb" data-gc><b>🎁 ${t('giftcard')}</b><small>${t('code')}</small></button></div>
     <div id="prow" class="prows"></div>
     <div class="pay-sum"><div><span>${t('total')}</span><b>${money(T.total)}</b></div><div><span>${t('paid')}</span><b id="ps-paid"></b></div><div class="big"><span id="ps-l"></span><b id="ps-v"></b></div></div>
     ${needRx ? `<label class="fld"><span>℞ ${t('prescription_no')}</span><input id="rx" required></label>` : ''}${needAge ? `<label class="fld check"><input type="checkbox" id="age"><span>🔞 ${t('age_ok')}</span></label>` : ''}
@@ -265,20 +271,30 @@ function payDlg() {
     <label class="fld check"><input type="checkbox" id="prt" ${keepPrint ? 'checked' : ''}><span>⎙ ${t('print_receipt')}</span></label></div>`,
     { wide: true, foot: `<button class="btn pay block" id="done">${t('complete_sale')} ⏎</button>` });
   const draw = () => {
-    m.$('#prow').innerHTML = rows.map((r, i) => { const bx = boxes.find(x => x.id === r.box); return `<div class="prow"><b>${esc(bx.name)}</b><input type="number" step="any" data-i="${i}" value="${r.amount}" dir="ltr">${bx.currency !== base() ? `<small class="muted">≈ ${money(r.amount * rateOf(bx.currency))} @ ${num(rateOf(bx.currency))}</small>` : ''}<button class="icon-btn sm" data-rm="${i}">✕</button></div>`; }).join('');
-    const paid = rows.reduce((a, r) => a + r.amount * (boxes.find(x => x.id === r.box).currency === base() ? 1 : rateOf(boxes.find(x => x.id === r.box).currency)), 0);
+    m.$('#prow').innerHTML = rows.map((r, i) => { if (r.gc) return `<div class="prow gc"><b>🎁 ${esc(r.gc)}</b><input type="number" step="any" data-i="${i}" value="${r.amount}" dir="ltr"><small class="muted">${t('balance')}: ${money(r.bal)}</small><button class="icon-btn sm" data-rm="${i}">✕</button></div>`; const bx = boxes.find(x => x.id === r.box); return `<div class="prow"><b>${esc(bx.name)}</b><input type="number" step="any" data-i="${i}" value="${r.amount}" dir="ltr">${bx.currency !== base() ? `<small class="muted">≈ ${money(r.amount * rateOf(bx.currency))} @ ${num(rateOf(bx.currency))}</small>` : ''}<button class="icon-btn sm" data-rm="${i}">✕</button></div>`; }).join('');
+    const paid = rows.reduce((a, r) => a + r.amount * rowRate(r), 0);
     const diff = paid - T.total;
     m.$('#ps-paid').textContent = money(paid);
     m.$('#ps-l').textContent = diff >= -0.5 ? t('change') : t('remaining');
     m.$('#ps-v').textContent = money(Math.abs(diff)); m.$('#ps-v').className = diff >= -0.5 ? 'good-t' : 'bad-t';
     m.$('#credit-box').hidden = diff >= -0.5;
   };
-  const remainingIn = cur => { const paid = rows.reduce((a, r) => { const bx = boxes.find(x => x.id === r.box); return a + r.amount * (bx.currency === base() ? 1 : rateOf(bx.currency)); }, 0); const rem = Math.max(0, T.total - paid); const v = cur === base() ? rem : rem / rateOf(cur); return cur === 'IQD' ? Math.ceil(v) : Math.ceil(v * 100) / 100; };
-  m.$('.pay-boxes').onclick = e => { const bt = e.target.closest('[data-box]'); if (!bt) return; const bx = boxes.find(x => x.id === bt.dataset.box); if (bx.currency !== base() && !rateOf(bx.currency)) return toast(t('err_no_rate') + ' ' + bx.currency, 'bad'); const ex = rows.find(r => r.box === bx.id); if (ex) ex.amount += remainingIn(bx.currency); else rows.push({ box: bx.id, amount: remainingIn(bx.currency) }); draw(); m.$(`[data-i="${rows.findIndex(r => r.box === bx.id)}"]`)?.select(); };
-  m.$('#prow').oninput = e => { const i = e.target.dataset.i; if (i != null) { rows[+i].amount = +e.target.value || 0; const keep = e.target.selectionStart; draw(); const el = m.$(`[data-i="${i}"]`); el.focus(); try { el.setSelectionRange(keep, keep); } catch {} } };
-  m.$('#prow').onclick = e => { const r = e.target.closest('[data-rm]'); if (r) { rows.splice(+r.dataset.rm, 1); draw(); } };
+  const remainingIn = cur => { const paid = rows.reduce((a, r) => a + r.amount * rowRate(r), 0); const rem = Math.max(0, T.total - paid); const v = cur === base() ? rem : rem / rateOf(cur); return cur === 'IQD' ? Math.ceil(v) : Math.ceil(v * 100) / 100; };
   const cashBox = boxes.find(x => x.currency === base() && (x.kind || 'cash') === 'cash') || boxes[0];
-  if (cashBox) rows.push({ box: cashBox.id, amount: remainingIn(cashBox.currency) });
+  const dropAuto = () => { for (let i = rows.length - 1; i >= 0; i--) if (rows[i].auto) rows.splice(i, 1); };
+  const refill = () => { const r = remainingIn(base()); if (r > 0 && cashBox) rows.push({ box: cashBox.id, amount: r, auto: true }); };
+  const addGiftCard = async () => {
+    const code = await new Promise(res => { const q = modal('🎁 ' + t('giftcard'), `<input id="g" class="code-input" dir="ltr" placeholder="GC-XXXX-XXXX" autofocus>`, { foot: `<button class="btn primary" id="ok">${t('add')}</button>`, onClose: () => res(null) }); const ok = () => { const v = q.$('#g').value.trim(); q.el.remove(); res(v); }; q.$('#ok').onclick = ok; q.$('#g').onkeydown = ev => ev.key === 'Enter' && ok(); });
+    if (!code) return;
+    const g = (await list('giftcard', true).catch(() => [])).find(x => String(x.code).toLowerCase() === code.toLowerCase() && x.active);
+    if (!g || +g.balance <= 0) return toast(t('err_giftcard_invalid'), 'bad');
+    if (rows.some(r => r.gc === g.code)) return;
+    dropAuto(); rows.unshift({ gc: g.code, bal: +g.balance, amount: Math.min(+g.balance, remainingIn(base())) }); refill(); draw();
+  };
+  m.$('.pay-boxes').onclick = async e => { if (e.target.closest('[data-gc]')) return addGiftCard(); const bt = e.target.closest('[data-box]'); if (!bt) return; const bx = boxes.find(x => x.id === bt.dataset.box); if (bx.currency !== base() && !rateOf(bx.currency)) return toast(t('err_no_rate') + ' ' + bx.currency, 'bad'); dropAuto(); const ex = rows.find(r => r.box === bx.id); if (ex) ex.amount += remainingIn(bx.currency); else rows.push({ box: bx.id, amount: remainingIn(bx.currency) }); draw(); m.$(`[data-i="${rows.findIndex(r => r.box === bx.id)}"]`)?.select(); };
+  m.$('#prow').oninput = e => { const i = e.target.dataset.i; if (i != null) { rows[+i].amount = +e.target.value || 0; rows[+i].auto = false; const keep = e.target.selectionStart; draw(); const el = m.$(`[data-i="${i}"]`); el.focus(); try { el.setSelectionRange(keep, keep); } catch {} } };
+  m.$('#prow').onclick = e => { const r = e.target.closest('[data-rm]'); if (r) { rows.splice(+r.dataset.rm, 1); draw(); } };
+  if (cashBox) rows.push({ box: cashBox.id, amount: remainingIn(cashBox.currency), auto: true });
   draw();
   let busy = false;
   const done = async () => {
@@ -287,7 +303,7 @@ function payDlg() {
     const doc = { type: 'sale', client_uuid: uuid(), date: today(), warehouse_id: P.wh, party_id: c.customer?.id || null, price_list: c.priceList, discount_pct: c.disc || 0, coupon: c.coupon || undefined, note: c.note, table: c.table || undefined,
       service_charge_pct: c.table ? +S.boot.settings.service_charge_pct || 0 : 0, prescription: m.$('#rx')?.value || undefined, age_verified: m.$('#age')?.checked || undefined, channel: 'pos',
       lines: c.lines.map(l => ({ product_id: l.pid, qty: l.qty, price: l.price, discount: l.discount || 0, serials: l.serials, note: l.note || '', unit: l.unit })),
-      payments: rows.filter(r => r.amount > 0).map(r => { const bx = boxes.find(x => x.id === r.box); return { cashbox_id: bx.id, currency: bx.currency, amount: r.amount, method: bx.kind || 'cash', rate: bx.currency === base() ? 1 : rateOf(bx.currency) }; }) };
+      payments: rows.filter(r => r.amount > 0).map(r => { if (r.gc) return { giftcard: r.gc, amount: r.amount }; const bx = boxes.find(x => x.id === r.box); return { cashbox_id: bx.id, currency: bx.currency, amount: r.amount, method: bx.kind || 'cash', rate: bx.currency === base() ? 1 : rateOf(bx.currency) }; }) };
     const inst = +(m.$('#inst')?.value || 0);
     if (inst > 0) doc.installments = inst;
     let res, offline = false;
@@ -315,7 +331,7 @@ function payDlg() {
 export function receiptHtml(d, offline = false) {
   const s = S.boot.settings; const co = S.boot.companies.find(c => c.id === S.boot.company);
   const data = d.data || {}; const cur = d.currency || base();
-  return `<div class="rcpt"><div class="r-c"><b class="r-name">${esc(s.company_display || co?.name || '')}</b>${s.receipt_header ? `<div>${esc(s.receipt_header)}</div>` : ''}${s.phone ? `<div dir="ltr">${esc(s.phone)}</div>` : ''}${s.address ? `<div>${esc(s.address)}</div>` : ''}</div>
+  return `<div class="rcpt"><div class="r-c">${s.logo && s.receipt_logo !== false ? `<img class="r-logo" src="${esc(s.logo)}" alt="">` : ''}<b class="r-name">${esc(s.company_display || co?.name || '')}</b>${s.receipt_header ? `<div>${esc(s.receipt_header)}</div>` : ''}${s.phone ? `<div dir="ltr">${esc(s.phone)}</div>` : ''}${s.address ? `<div>${esc(s.address)}</div>` : ''}</div>
   <div class="r-meta"><span>${t('number')}: <b dir="ltr">${esc(d.number)}</b></span><span>${esc(d.date)} ${new Date().toLocaleTimeString('en-GB').slice(0, 5)}</span><span>${t('user')}: ${esc(data.user_name || '')}</span>${data.party_name ? `<span>${t('customer')}: ${esc(data.party_name)}</span>` : ''}${data.table ? `<span>🍽 ${esc(data.table)}</span>` : ''}</div>
   <table class="r-lines">${(data.lines || []).map(l => `<tr><td colspan="3">${esc(l.name)}${l.serials?.length ? `<div class="r-s" dir="ltr">${esc(l.serials.join(', '))}</div>` : ''}${l.warranty_months ? `<div class="r-s">${t('warranty_until')}: ${new Date(Date.now() + l.warranty_months * 2629800000).toISOString().slice(0, 10)}</div>` : ''}${l.karat ? `<div class="r-s">${esc(l.karat)}K · ${esc(l.weight_g)}g</div>` : ''}</td></tr><tr class="r-n"><td>${qtyf(l.qty)} × ${num(l.price, cur === 'IQD' ? 0 : 2)}</td><td></td><td>${num(l.total ?? l.qty * l.price, cur === 'IQD' ? 0 : 2)}</td></tr>`).join('')}</table>
   <div class="r-tot"><div class="r-g"><span>${t('total')}</span><b>${money(d.total, cur)}</b></div>${(data.payments || []).map(p => `<div><span>${esc(p.cashbox)}</span><span>${money(p.amount, p.currency)}</span></div>`).join('')}${data.change_base ? `<div><span>${t('change')}</span><span>${money(data.change_base)}</span></div>` : ''}${d.status === 'unpaid' || d.status === 'partial' ? `<div><span>${t('credit_sale')}</span><span>${money(d.total_base - (d.paid_base - (data.change_base || 0)))}</span></div>` : ''}</div>

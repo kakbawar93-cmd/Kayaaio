@@ -98,12 +98,13 @@ function rpt_aging(string $kind): array {
 }
 function rpt_sales(string $from, string $to): array {
     $docs = all("SELECT d.*, r.label wh FROM docs d LEFT JOIN records r ON r.id=d.warehouse_id WHERE d.company_id=? AND d.type IN ('sale','sale_return') AND d.status<>'void' AND d.date>=? AND d.date<=? ORDER BY d.date", [cid(), $from, $to]);
-    $byDay = []; $byProd = []; $byUser = []; $byPay = []; $byCat = []; $rev = 0; $cost = 0; $n = 0;
+    $byDay = []; $byProd = []; $byUser = []; $byCust = []; $byPay = []; $byCat = []; $rev = 0; $cost = 0; $n = 0;
     $cats = []; foreach (rec_list('product') as $p) $cats[$p['id']] = $p['category'] ?? '-';
     foreach ($docs as $d) {
         $data = jdec($d['data']); $sg = $d['type'] === 'sale' ? 1 : -1; if ($sg > 0) $n++;
         $byDay[$d['date']] = ($byDay[$d['date']] ?? 0) + $sg * (float)$d['total_base'];
         $u = $data['user_name'] ?? '?'; $byUser[$u] = ($byUser[$u] ?? 0) + $sg * (float)$d['total_base'];
+        $cn = ($data['party_name'] ?? '') ?: '—'; $byCust[$cn] = ($byCust[$cn] ?? 0) + $sg * (float)$d['total_base'];
         foreach ($data['lines'] ?? [] as $l) {
             $k = $l['product_id']; $rb = (float)($l['revenue_base'] ?? 0); $cb = (float)($l['cost_base'] ?? 0);
             $byProd[$k] ??= ['name' => $l['name'], 'qty' => 0, 'revenue' => 0, 'cost' => 0];
@@ -117,7 +118,7 @@ function rpt_sales(string $from, string $to): array {
     usort($prods, fn($a, $b) => $b['revenue'] <=> $a['revenue']);
     if (!can('cost.view')) { foreach ($prods as &$p) unset($p['cost'], $p['profit'], $p['margin']); $cost = null; }
     ksort($byDay);
-    return ['by_day' => $byDay, 'by_product' => $prods, 'by_user' => $byUser, 'by_payment' => $byPay, 'by_category' => $byCat, 'revenue' => r2($rev), 'cost' => $cost === null ? null : r2($cost), 'profit' => $cost === null ? null : r2($rev - $cost), 'invoices' => $n];
+    return ['by_day' => $byDay, 'by_product' => $prods, 'by_user' => $byUser, 'by_customer' => $byCust, 'by_payment' => $byPay, 'by_category' => $byCat, 'revenue' => r2($rev), 'cost' => $cost === null ? null : r2($cost), 'profit' => $cost === null ? null : r2($rev - $cost), 'invoices' => $n];
 }
 function rpt_cash(): array {
     $out = [];
@@ -156,7 +157,9 @@ function rpt_dashboard(): array {
     return ['today' => r2($sum($t, $t)), 'month' => r2($sum($m0, $t)), 'series' => $series, 'gross_profit' => can('cost.view') ? $pl['gross_profit'] : null, 'net_profit' => can('accounting.view') ? $pl['net_profit'] : null,
         'ar' => r2($ar), 'ap' => r2($ap), 'low_stock' => array_slice($low, 0, 8), 'low_count' => count($low), 'expiring' => array_slice($exp, 0, 8), 'expiring_count' => count($exp),
         'top' => array_slice($sales['by_product'], 0, 6), 'cash' => rpt_cash(), 'recent' => $recent, 'insights' => $insights, 'invoices_month' => $sales['invoices'], 'open_jobs' => $openJobs,
-        'by_category' => $sales['by_category']];
+        'by_category' => $sales['by_category'],
+        'setup' => ['products' => count($stock['rows']) + count(array_filter(rec_list('product'), fn($p) => in_array($p['type'] ?? '', ['service', 'recipe']))), 'customers' => count(rec_list('customer')) - 1, 'users' => (int)val("SELECT COUNT(*) FROM users WHERE username NOT LIKE 'pass:%'"),
+            'sales' => (int)val("SELECT COUNT(*) FROM docs WHERE company_id=? AND type='sale'", [cid()]), 'rates' => (int)val('SELECT COUNT(*) FROM fx_rates WHERE company_id=?', [cid()]), 'branding' => (bool)(settings()['logo'] || settings()['phone']), 'passes' => (int)val('SELECT COUNT(*) FROM access_passes')]];
 }
 function rpt_integrity(): array {
     $checks = [];
@@ -196,4 +199,40 @@ function shift_expected(array $s): array {
     foreach ($op as $box => $amt) $exp[$box] = (float)$amt;
     foreach (all('SELECT cashbox_id, SUM(amount) a FROM cash_moves WHERE shift_id=? GROUP BY cashbox_id', [$s['id']]) as $r) $exp[$r['cashbox_id']] = ($exp[$r['cashbox_id']] ?? 0) + (float)$r['a'];
     return array_map('r2', $exp);
+}
+
+function rpt_notifications(): array {
+    $n = []; $t = today();
+    $add = function (string $lvl, string $icon, string $key, $num, string $href) use (&$n) { if ($num) $n[] = ['level' => $lvl, 'icon' => $icon, 'key' => $key, 'n' => $num, 'href' => $href]; };
+    if (can('inventory.view')) {
+        $low = 0; foreach (rpt_stock()['rows'] as $r) if ($r['low']) $low++;
+        $add('warn', '▦', 'ntf_low', $low, '#/stock');
+        $add('warn', '⏳', 'ntf_expiring', count(rpt_batches((int)settings()['expiry_alert_days'])['rows']), '#/batches');
+        $exp = 0; foreach (rpt_batches(0)['rows'] as $r) if ($r['days_left'] < 0) $exp++;
+        $add('bad', '⛔', 'ntf_expired', $exp, '#/batches');
+    }
+    if (can('sales.view')) {
+        $od = 0; $sum = 0.0; foreach (rec_list('installment') as $i) foreach ((array)($i['schedule'] ?? []) as $s) if (($s['due'] ?? '9') < $t && (float)($s['paid'] ?? 0) < (float)($s['amount'] ?? 0)) { $od++; $sum += (float)$s['amount'] - (float)($s['paid'] ?? 0); }
+        $add('bad', '💳', 'ntf_installments', $od, '#/e/installment');
+        $over = 0; foreach (rpt_parties('customer')['rows'] as $c) if ($c['credit_limit'] > 0 && $c['balance'] > $c['credit_limit']) $over++;
+        $add('bad', '☺', 'ntf_credit', $over, '#/parties/customer');
+    }
+    if (can('industry.use')) {
+        $ready = 0; foreach (rec_list('job') as $j) if (($j['status'] ?? '') === 'ready') $ready++;
+        $add('good', '🛠', 'ntf_jobs_ready', $ready, '#/jobs');
+        $late = 0; foreach (rec_list('job') as $j) if (!empty($j['due']) && $j['due'] < $t && !in_array($j['status'] ?? '', ['ready', 'delivered'])) $late++;
+        $add('bad', '⏰', 'ntf_jobs_late', $late, '#/jobs');
+        $le = 0; foreach (rec_list('lease') as $l) if (!empty($l['end']) && $l['end'] >= $t && $l['end'] <= date('Y-m-d', strtotime('+30 days'))) $le++;
+        $add('info', '🏢', 'ntf_leases', $le, '#/e/lease');
+        $ev = 0; foreach (rec_list('event') as $e) if (($e['date'] ?? '') >= $t && ($e['date'] ?? '') <= date('Y-m-d', strtotime('+7 days'))) $ev++;
+        $add('info', '🎉', 'ntf_events', $ev, '#/calendar');
+    }
+    if (can('admin.passes')) {
+        $soon = (int)val('SELECT COUNT(*) FROM access_passes WHERE revoked=0 AND expires_at IS NOT NULL AND expires_at>? AND expires_at<?', [now(), gmdate('Y-m-d H:i:s', time() + 3600)]);
+        $add('info', '🎟', 'ntf_passes', $soon, '#/admin/passes');
+    }
+    $sh = one("SELECT opened_at FROM shifts WHERE company_id=? AND user_id=? AND status='open'", [cid(), Ctx::$user['id']]);
+    if ($sh && $sh['opened_at'] < gmdate('Y-m-d H:i:s', time() - 16 * 3600)) $add('warn', '⏱', 'ntf_shift', 1, '#/pos');
+    if (can('accounting.view') && !rpt_integrity()['ok']) $add('bad', '✗', 'ntf_integrity', 1, '#/integrity');
+    return $n;
 }

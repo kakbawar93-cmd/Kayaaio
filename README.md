@@ -1,4 +1,4 @@
-# Kaya POS & ERP 21 AIO — v21.1.1
+# Kaya POS & ERP 21 AIO — v21.2.0
 
 All-in-one POS + ERP for 22 business types, on one connected database.
 Kurdish Sorani, Kurdish Badini, Arabic and English, with full RTL and LTR support. Built by KayaPC (kayapc.org).
@@ -9,7 +9,7 @@ Kurdish Sorani, Kurdish Badini, Arabic and English, with full RTL and LTR suppor
 
 1. **hPanel → Websites → your site → PHP configuration:** choose PHP **8.1 or newer**. Make sure `pdo_sqlite` is enabled (it is on by default). Use `pdo_mysql` if you want MySQL.
 2. **File Manager:** upload the zip into `public_html` (or a subdomain folder such as `aio.kayapc.org`) and extract it.
-3. Open the site. On the first visit, the **first-time setup** screen asks for the company name, base currency, business types and the owner account. You can also create a sample demo company there.
+3. Open the site. A **6-step setup wizard** runs once: setup key → business details → branding (logo, colour, receipt footer, live preview) → business types → owner account → review. The setup key protects a fresh install from strangers; its hash is in `api/index.php` (override with `'setup_key_hash'` in `config.php`, or `''` to disable).
 4. That's it. The database is created automatically at `data/kaya.sqlite`. The `.htaccess` files block web access to it.
 
 ### Updating later (no "create the first admin" again)
@@ -111,4 +111,18 @@ Change them in **Admin → Roles** (permission matrix and max discount %).
 - Fonts (Vazirmatn, Plus Jakarta Sans) are self-hosted in `assets/fonts`, so the app makes no outside requests and works offline from the first visit.
 
 ## 8. Changelog
+**21.2.0**
+- **Setup:** 6-step wizard with setup-key lock, logo upload and live brand preview. A "Getting started" checklist now appears on the dashboard.
+- **Customization:** brand colour applied everywhere; logo on the sidebar, login, receipts and A4 invoices; invoice terms; **custom fields** for products, customers, suppliers, employees, jobs and properties.
+- **New modules:**
+  - 🔔 notifications centre: low or expired stock, overdue installments, customers over their credit limit, late or ready jobs, leases ending, events, demo codes ending, a long-open shift, integrity problems
+  - 📅 calendar: installments, rents, leases, events, jobs, deliveries, rentals, birthdays
+  - 🎁 gift cards / store credit: sell, top up and print, redeem at the POS, overdraw blocked, restored on void, posted to account 2300
+  - 🏷 fixed assets with monthly depreciation (accounts 1650 and 6850, safe to re-run)
+- **POS:** scanning an unknown barcode lets you create the product on the spot, with its opening stock.
+- **Fixes:**
+  - The POS now opens on the main warehouse.
+  - The app shell is never stale after an update (no-cache headers plus versioned service worker).
+  - Sales analytics now has a by-customer view.
+
 **21.1.1** — self-hosted fonts (no Google requests, fully offline), owner can **reset the demo company** (Admin → Companies) between client demos, exact IQD amount in the pay screen, gold items priced from the daily rate in the invoice editor, expired sessions cleaned on login, a revoked pass now shows the "access ended" screen.

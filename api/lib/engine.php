@@ -191,7 +191,7 @@ function post_doc(array $in): array {
     $perm = ['sale' => ['pos.sell', 'sales.create'], 'sale_return' => ['pos.return', 'sales.create'], 'purchase' => ['purchases.create'], 'purchase_return' => ['purchases.create'],
         'opening_stock' => ['inventory.adjust'], 'transfer' => ['inventory.transfer'], 'adjustment' => ['inventory.adjust'], 'payment_in' => ['cash.manage', 'sales.create', 'pos.credit'],
         'payment_out' => ['cash.manage', 'purchases.create'], 'expense' => ['cash.manage'], 'cash_in' => ['cash.manage'], 'cash_out' => ['cash.manage'], 'cash_transfer' => ['cash.manage'],
-        'fx_deal' => ['fx.manage'], 'journal' => ['accounting.journal'], 'payroll' => ['payroll.run'],
+        'fx_deal' => ['fx.manage'], 'journal' => ['accounting.journal'], 'payroll' => ['payroll.run'], 'giftcard_issue' => ['pos.sell', 'sales.create'], 'depreciation' => ['accounting.journal'],
         'quote' => ['sales.create', 'pos.sell'], 'order' => ['sales.create', 'pos.sell'], 'po' => ['purchases.create'], 'kot' => ['pos.sell'], 'delivery_note' => ['sales.create']][$type] ?? null;
     if (!$perm) fail('unknown_doc_type');
     if (!array_filter($perm, 'can')) fail('permission_denied:' . $perm[0], 403);
@@ -454,6 +454,29 @@ function post_doc(array $in): array {
             }
             if (abs($je->diff()) > 0.01) fail('journal_unbalanced');
             $totalBase = $total * $rate;
+        } elseif ($type === 'giftcard_issue') {
+            $box = rec_get((string)($in['cashbox_id'] ?? ''), 'cashbox'); if (!$box) fail('cashbox_not_found');
+            if ($box['currency'] !== base_cur()) fail('giftcard_base_currency_only');
+            $amt = (float)($in['amount'] ?? 0); if ($amt <= 0) fail('amount_invalid');
+            $code = strtoupper(trim((string)($in['code'] ?? ''))) ?: 'GC-' . strtoupper(bin2hex(random_bytes(2))) . '-' . strtoupper(bin2hex(random_bytes(2)));
+            $gc = null; foreach (rec_list('giftcard') as $g) if (strcasecmp((string)($g['code'] ?? ''), $code) === 0) $gc = $g;
+            cash($je, $doc, $box['id'], $amt, 1, 'Gift card ' . $code);
+            $je->add('2300', 0, $amt, $party['id'] ?? null, null, base_cur(), $amt, 1, 'Gift card ' . $code);
+            rec_save('giftcard', ['id' => $gc['id'] ?? null, 'name' => $code, 'code' => $code, 'balance' => (float)($gc['balance'] ?? 0) + $amt, 'customer_id' => $party['id'] ?? ($gc['customer_id'] ?? null), 'customer_name' => $party['name'] ?? ($gc['customer_name'] ?? ''), 'active' => true, 'issued_at' => $gc['issued_at'] ?? $date], false);
+            $total = $amt; $totalBase = $amt; $paidBase = $amt; $data['code'] = $code; $data['cashbox'] = $box['name'];
+        } elseif ($type === 'depreciation') {
+            $month = (string)($in['month'] ?? substr($date, 0, 7));
+            foreach (rec_list('asset') as $a) {
+                $cost = (float)($a['cost'] ?? 0); $life = (float)($a['life_years'] ?? 0); $acc = (float)($a['accumulated'] ?? 0);
+                if ($cost <= 0 || $life <= 0 || empty($a['purchase_date']) || substr($a['purchase_date'], 0, 7) > $month || in_array($month, (array)($a['dep_months'] ?? []), true)) continue;
+                $amt = round(min($cost / ($life * 12), $cost - (float)($a['salvage'] ?? 0) - $acc), 2); if ($amt <= 0) continue;
+                $je->add('6850', $amt, 0, null, null, null, null, null, 'Depreciation ' . $a['name'] . ' ' . $month);
+                $je->add('1650', 0, $amt, null, null, null, null, null, 'Depreciation ' . $a['name'] . ' ' . $month);
+                rec_save('asset', ['id' => $a['id'], 'accumulated' => $acc + $amt, 'dep_months' => array_values(array_merge((array)($a['dep_months'] ?? []), [$month]))], false);
+                $data['lines'][] = ['name' => $a['name'], 'qty' => 1, 'price' => $amt, 'total' => $amt, 'asset_id' => $a['id']]; $total += $amt;
+            }
+            if (!$data['lines']) fail('nothing_to_depreciate');
+            $totalBase = $total; $data['month'] = $month;
         } elseif ($type === 'payroll') {
             foreach (($in['lines'] ?? []) as $l) {
                 $amt = (float)$l['amount']; if ($amt <= 0) continue;
@@ -496,6 +519,17 @@ function take_payments(JE $je, array $doc, array $pays, float $totalBase, bool $
     $paid = 0.0; $firstBaseCash = null;
     foreach ($pays as $py) {
         $amt = (float)($py['amount'] ?? 0); if ($amt <= 0) continue;
+        if (!empty($py['giftcard'])) {
+            $gc = null; foreach (rec_list('giftcard') as $g) if (strcasecmp((string)($g['code'] ?? ''), (string)$py['giftcard']) === 0) $gc = $g;
+            if (!$gc || empty($gc['active'])) fail('giftcard_invalid');
+            if ((float)$gc['balance'] + 0.001 < $amt) fail('giftcard_balance:' . (float)$gc['balance']);
+            if ($amt > $totalBase + 0.5) fail('giftcard_overpay');
+            $je->add('2300', $amt, 0, $gc['customer_id'] ?? null, null, base_cur(), $amt, 1, 'Gift card ' . $gc['code']);
+            rec_save('giftcard', ['id' => $gc['id'], 'balance' => round((float)$gc['balance'] - $amt, 2), 'last_used' => $doc['date']], false);
+            $paid += $amt;
+            $data['payments'][] = ['giftcard' => $gc['code'], 'cashbox' => '🎁 ' . $gc['code'], 'currency' => base_cur(), 'amount' => $amt, 'rate' => 1, 'method' => 'giftcard'];
+            continue;
+        }
         $box = rec_get((string)($py['cashbox_id'] ?? ''), 'cashbox'); if (!$box) fail('cashbox_not_found');
         if (!empty($py['currency']) && $py['currency'] !== $box['currency']) fail('payment_currency_mismatch');
         $r = $box['currency'] === base_cur() ? 1.0 : ((float)($py['rate'] ?? 0) ?: fx_rate($box['currency'], $doc['date']));
@@ -528,7 +562,7 @@ function void_doc(string $id, string $reason): array {
     $d = one('SELECT * FROM docs WHERE id=? AND company_id=?', [$id, cid()]);
     if (!$d) fail('doc_not_found', 404);
     if ($d['status'] === 'void') fail('already_void');
-    in_array($d['type'], ['sale', 'sale_return'], true) ? need('pos.void') : need('accounting.journal');
+    in_array($d['type'], ['sale', 'sale_return', 'giftcard_issue'], true) ? need('pos.void') : need('accounting.journal');
     $s = settings();
     if (!empty($s['lock_date']) && $d['date'] <= $s['lock_date']) fail('period_locked:' . $s['lock_date']);
     db()->beginTransaction();
@@ -542,8 +576,11 @@ function void_doc(string $id, string $reason): array {
             ins('cash_moves', ['id' => uid(), 'company_id' => cid(), 'cashbox_id' => $c['cashbox_id'], 'doc_id' => $id, 'shift_id' => null, 'amount' => -(float)$c['amount'], 'currency' => $c['currency'], 'rate' => $c['rate'], 'date' => today(), 'memo' => 'VOID']);
             if ($c['currency'] !== base_cur()) q('UPDATE fx_positions SET qty=qty-? WHERE company_id=? AND currency=?', [(float)$c['amount'], cid(), $c['currency']]);
         }
-        q("UPDATE docs SET status='void' WHERE id=?", [$id]);
-        $data = jdec($d['data']); $data['void_reason'] = $reason; $data['void_by'] = Ctx::$user['name']; $data['void_at'] = now();
+        $data = jdec($d['data']);
+        foreach (($data['payments'] ?? []) as $py) if (!empty($py['giftcard'])) foreach (rec_list('giftcard') as $g) if ($g['code'] === $py['giftcard']) rec_save('giftcard', ['id' => $g['id'], 'balance' => (float)$g['balance'] + (float)$py['amount']], false);
+        if ($d['type'] === 'giftcard_issue') foreach (rec_list('giftcard') as $g) if ($g['code'] === ($data['code'] ?? '')) rec_save('giftcard', ['id' => $g['id'], 'balance' => (float)$g['balance'] - (float)$d['total']], false);
+        if ($d['type'] === 'depreciation') foreach (($data['lines'] ?? []) as $l) if ($a = rec_get((string)($l['asset_id'] ?? ''), 'asset')) rec_save('asset', ['id' => $a['id'], 'accumulated' => (float)$a['accumulated'] - (float)$l['total'], 'dep_months' => array_values(array_diff((array)($a['dep_months'] ?? []), [$data['month'] ?? '']))], false);
+        q("UPDATE docs SET status='void' WHERE id=?", [$id]); $data['void_reason'] = $reason; $data['void_by'] = Ctx::$user['name']; $data['void_at'] = now();
         q('UPDATE docs SET data=? WHERE id=?', [jd($data), $id]);
         audit('void', $d['type'], $id, ['number' => $d['number'], 'reason' => $reason]);
         db()->commit();
