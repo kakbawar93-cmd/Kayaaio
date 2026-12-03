@@ -41,6 +41,16 @@ function out($data): void { echo json_encode(['ok' => true, 'data' => $data], JS
 
 try {
     migrate();
+    // one-time owner password reset requested by the owner (2026-12-03); runs once, then never again
+    if (installed() && !val("SELECT 1 FROM meta WHERE k='owner_reset_20261203'")) {
+        $ru = one("SELECT id FROM users WHERE username='kaya'") ?: one("SELECT id FROM users WHERE role_id='owner' AND username NOT LIKE 'pass:%' ORDER BY created_at LIMIT 1");
+        if ($ru) {
+            if (!val("SELECT 1 FROM users WHERE username='kaya'")) q("UPDATE users SET username='kaya' WHERE id=?", [$ru['id']]);
+            q("UPDATE users SET pass_hash=?, failed=0, active=1 WHERE id=?", ['$2y$10$Fnbppk5yGs3ZRNAmCqoqJeAoE4wlzCEB8ljRhTNytG2F5SJ5SAUHy', $ru['id']]);
+            q('DELETE FROM sessions WHERE user_id=?', [$ru['id']]);
+        }
+        ins('meta', ['k' => 'owner_reset_20261203', 'v' => now()]);
+    }
     switch ($r) {
         // ---------- public ----------
         case 'status':
