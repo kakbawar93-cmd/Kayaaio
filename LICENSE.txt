@@ -1,0 +1,21 @@
+Kaya POS & ERP 21 AIO — Proprietary Software Licence
+Copyright (c) 2024-2026 KayaPC Team · Ibrahim Qandily · https://www.kayapc.org
+All rights reserved.
+
+This software (source code, compiled code, database design, user interface, graphics,
+translations and documentation) is the exclusive property of KayaPC.
+
+You may use it only under a written licence from KayaPC, on the domains KayaPC has
+licensed for you. Without that licence you may NOT:
+  1. copy, reproduce, publish or host this software, in whole or in part;
+  2. sell, rent, sub-license, rebrand or distribute it;
+  3. reverse engineer, decompile, or remove copyright and licence notices;
+  4. use it, or parts of it, to build a competing product.
+
+The software checks the domain it runs on. Running it on an unlicensed domain is a breach
+of this licence. Unauthorised use will be pursued under applicable copyright law.
+
+Third-party components keep their own licences: Lucide icons (ISC), Zain, Vazirmatn and
+Plus Jakarta Sans fonts (SIL Open Font License 1.1).
+
+Licensing and support: www.kayapc.org · KayaPC Team

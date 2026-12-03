@@ -1,3 +1,4 @@
+/*! Kaya POS & ERP 21 · © 2024-2026 KayaPC Team · Ibrahim Qandily · https://www.kayapc.org — proprietary software, all rights reserved. Unauthorized copying or redistribution is prohibited. */
 /* Self-hosted fonts: works fully offline, no Google request */
 @font-face{font-family:"Vazirmatn";font-weight:400;font-display:swap;src:url(../fonts/vazirmatn-arabic-400-normal.woff2) format("woff2");unicode-range:U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0897-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FE74,U+FE76-FEFC}
 @font-face{font-family:"Vazirmatn";font-weight:700;font-display:swap;src:url(../fonts/vazirmatn-arabic-700-normal.woff2) format("woff2");unicode-range:U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0897-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FE74,U+FE76-FEFC}
@@ -130,7 +131,7 @@ input.n { width: 96px; text-align: end; padding: .4em .5em; min-height: 34px; } 
 .nav-s:hover { color: #fff; background: rgba(255,255,255,.05); } .nav-s.on { color: #fff; background: rgba(184,115,51,.22); }
 .side-foot { margin-top: auto; padding: .6rem .3rem 0; color: #7d828a; }
 .main { min-width: 0; display: flex; flex-direction: column; }
-.top { position: sticky; top: 0; z-index: 30; height: var(--top); display: flex; align-items: center; gap: .6rem; padding: 0 1.2rem; background: color-mix(in srgb, var(--bg) 85%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+.top { position: sticky; top: 0; z-index: 30; height: var(--top); display: flex; align-items: center; gap: .6rem; padding: 0 1.2rem; background:rgba(127,127,127,.14);background:color-mix(in srgb, var(--bg) 85%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
 .cmd { display: flex; align-items: center; gap: .6rem; background: var(--panel); border: 1px solid var(--line); border-radius: 11px; padding: .45em .9em; color: var(--muted); cursor: pointer; min-width: 260px; min-height: 38px; }
 .user-btn { display: flex; align-items: center; gap: .5rem; border: 1px solid var(--line); background: var(--panel); border-radius: 99px; padding: 3px 12px 3px 3px; cursor: pointer; font-weight: 600; }
 [dir=rtl] .user-btn { padding: 3px 3px 3px 12px; }

@@ -6,4 +6,6 @@ return [
     'db_path' => __DIR__ . '/data/kaya.sqlite',   // keep outside public_html if your host allows, e.g. __DIR__ . '/../kaya-data/kaya.sqlite'
     'session_hours' => 12,
     'debug' => false,
+    // licensed domains for this customer (KayaPC adds these); *.kayapc.org and localhost always work
+    'license_domains' => [],
 ];

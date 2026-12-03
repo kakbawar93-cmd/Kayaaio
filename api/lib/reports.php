@@ -1,4 +1,5 @@
 <?php
+// © 2024-2026 KayaPC Team · Ibrahim Qandily · https://www.kayapc.org — proprietary software, all rights reserved. Unauthorized copying or redistribution is prohibited.
 // Reports — all figures come from the ledger / stock moves, so they always reconcile.
 declare(strict_types=1);
 
@@ -237,4 +238,42 @@ function rpt_notifications(): array {
     if ($sh && $sh['opened_at'] < gmdate('Y-m-d H:i:s', time() - 16 * 3600)) $add('warn', '⏱', 'ntf_shift', 1, '#/pos');
     if (can('accounting.view') && !rpt_integrity()['ok']) $add('bad', '✗', 'ntf_integrity', 1, '#/integrity');
     return $n;
+}
+
+/** end-of-day (Z) summary for one day or a range — sales, returns, profit, money in/out, by payment & user */
+function rpt_eod(string $from, string $to): array {
+    $sales = rpt_sales($from, $to);
+    $sum = fn(string $types) => (float)val("SELECT COALESCE(SUM(total_base),0) FROM docs WHERE company_id=? AND type IN ($types) AND status<>'void' AND date>=? AND date<=?", [cid(), $from, $to]);
+    $cnt = fn(string $types) => (int)val("SELECT COUNT(*) FROM docs WHERE company_id=? AND type IN ($types) AND status<>'void' AND date>=? AND date<=?", [cid(), $from, $to]);
+    $credit = (float)val("SELECT COALESCE(SUM(total_base - paid_base),0) FROM docs WHERE company_id=? AND type='sale' AND status IN ('unpaid','partial') AND date>=? AND date<=?", [cid(), $from, $to]);
+    $moves = []; foreach (all("SELECT cm.cashbox_id, SUM(CASE WHEN cm.amount>0 THEN cm.amount ELSE 0 END) i, SUM(CASE WHEN cm.amount<0 THEN -cm.amount ELSE 0 END) o FROM cash_moves cm WHERE cm.company_id=? AND cm.date>=? AND cm.date<=? GROUP BY cm.cashbox_id", [cid(), $from, $to]) as $r) $moves[$r['cashbox_id']] = $r;
+    $boxes = array_map(fn($b) => $b + ['in' => r2((float)($moves[$b['id']]['i'] ?? 0)), 'out' => r2((float)($moves[$b['id']]['o'] ?? 0))], rpt_cash()['cashboxes']);
+    $exp = all("SELECT d.number, d.total_base, d.data FROM docs d WHERE d.company_id=? AND d.type='expense' AND d.status<>'void' AND d.date>=? AND d.date<=? ORDER BY d.created_at", [cid(), $from, $to]);
+    return ['from' => $from, 'to' => $to, 'revenue' => $sales['revenue'], 'cost' => $sales['cost'], 'profit' => $sales['profit'], 'invoices' => $sales['invoices'],
+        'returns' => r2($sum("'sale_return'")), 'returns_n' => $cnt("'sale_return'"), 'received' => r2($sum("'payment_in'")), 'paid_out' => r2($sum("'payment_out'")),
+        'expenses' => r2($sum("'expense'")), 'expense_list' => array_map(fn($e) => ['number' => $e['number'], 'amount' => r2((float)$e['total_base']), 'note' => jdec($e['data'])['note'] ?? ''], $exp),
+        'purchases' => r2($sum("'purchase'")), 'credit_given' => r2($credit), 'voids' => (int)val("SELECT COUNT(*) FROM docs WHERE company_id=? AND status='void' AND date>=? AND date<=?", [cid(), $from, $to]),
+        'by_payment' => $sales['by_payment'], 'by_user' => $sales['by_user'], 'top' => array_slice(array_values(array_filter($sales['by_product'], fn($p) => true)), 0, 8), 'cashboxes' => $boxes,
+        'avg_ticket' => $sales['invoices'] ? r2($sales['revenue'] / $sales['invoices']) : 0];
+}
+/** products at or below their minimum — suggested quantity to order */
+function rpt_reorder(?string $wh = null): array {
+    $q = []; foreach (all('SELECT product_id, SUM(qty) q FROM stock_moves WHERE company_id=?' . ($wh ? ' AND warehouse_id=?' : '') . ' GROUP BY product_id', $wh ? [cid(), $wh] : [cid()]) as $r) $q[$r['product_id']] = (float)$r['q'];
+    $sold = []; foreach (all("SELECT product_id, -SUM(qty) s FROM stock_moves WHERE company_id=? AND qty<0 AND date>=? GROUP BY product_id", [cid(), date('Y-m-d', strtotime('-30 days'))]) as $r) $sold[$r['product_id']] = (float)$r['s'];
+    $out = [];
+    foreach (rec_list('product', '', 30000) as $p) {
+        if (($p['type'] ?? 'stock') !== 'stock' || isset($p['active']) && !$p['active']) continue;
+        $min = (float)($p['min_stock'] ?? 0); $on = $q[$p['id']] ?? 0; $s30 = $sold[$p['id']] ?? 0;
+        if ($min <= 0 && !($s30 > 0 && $on <= $s30 * 0.25)) continue;
+        if ($on > $min && !($s30 > 0 && $on <= $s30 * 0.25)) continue;
+        $sug = (float)($p['reorder_qty'] ?? 0) ?: max($min * 2 - $on, ceil($s30) - $on, 1);
+        $out[] = ['id' => $p['id'], 'name' => $p['name'], 'sku' => $p['sku'] ?? '', 'on_hand' => r2($on), 'min' => $min, 'sold_30' => r2($s30), 'days_left' => $s30 > 0 ? (int)floor($on / ($s30 / 30)) : null, 'suggest' => r2($sug), 'cost' => can('cost.view') ? (float)($p['cost'] ?? 0) : null, 'supplier' => $p['supplier'] ?? ''];
+    }
+    usort($out, fn($a, $b) => ($a['days_left'] ?? 9999) <=> ($b['days_left'] ?? 9999));
+    return $out;
+}
+/** voided documents — who, when, why (anti-fraud log) */
+function rpt_voids(string $from, string $to): array {
+    return array_map(function ($d) { $x = jdec($d['data']); return ['id' => $d['id'], 'type' => $d['type'], 'number' => $d['number'], 'date' => $d['date'], 'total' => r2((float)$d['total_base']), 'user' => $x['user_name'] ?? '', 'void_by' => $x['void_by'] ?? '', 'void_at' => $x['void_at'] ?? '', 'reason' => $x['void_reason'] ?? '', 'party' => $x['party_name'] ?? '']; },
+        all("SELECT id, type, number, date, total_base, data FROM docs WHERE company_id=? AND status='void' AND date>=? AND date<=? ORDER BY date DESC, created_at DESC LIMIT 1000", [cid(), $from, $to]));
 }

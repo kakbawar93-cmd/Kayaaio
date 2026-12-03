@@ -1,8 +1,9 @@
 <?php
+// © 2024-2026 KayaPC Team · Ibrahim Qandily · https://www.kayapc.org — proprietary software, all rights reserved. Unauthorized copying or redistribution is prohibited.
 // Kaya POS & ERP 21 AIO — core: config, DB, helpers, auth, permissions
 declare(strict_types=1);
 
-const KAYA_VERSION = '21.4.0';
+const KAYA_VERSION = '21.5.0';
 date_default_timezone_set('Asia/Baghdad');
 
 function cfg(string $k, $def = null) {
@@ -25,12 +26,12 @@ function db(): PDO {
     static $pdo = null;
     if ($pdo) return $pdo;
     if (cfg('db_driver') === 'mysql') {
-        $pdo = new PDO('mysql:host=' . cfg('db_host') . ';dbname=' . cfg('db_name') . ';charset=utf8mb4', cfg('db_user'), cfg('db_pass'));
+        $pdo = new PDO('mysql:host=' . cfg('db_host') . ';port=' . (int)cfg('db_port', 3306) . ';dbname=' . cfg('db_name') . ';charset=utf8mb4', cfg('db_user'), cfg('db_pass'), [PDO::ATTR_EMULATE_PREPARES => false, PDO::ATTR_TIMEOUT => 8, PDO::MYSQL_ATTR_INIT_COMMAND => "SET NAMES utf8mb4, time_zone = '+00:00', sql_mode = 'STRICT_TRANS_TABLES'"]);
     } else {
         $path = cfg('db_path');
         if (!is_dir(dirname($path))) mkdir(dirname($path), 0775, true);
         $pdo = new PDO('sqlite:' . $path);
-        $pdo->exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
+        $pdo->exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=8000; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16000;');
     }
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
@@ -136,8 +137,9 @@ function user_public(array $u): array {
 // ---------------- Settings ----------------
 function settings(?string $company = null): array {
     $company = $company ?: cid();
+    if (isset($GLOBALS['__kaya_set'][$company])) return $GLOBALS['__kaya_set'][$company];
     $s = jdec(val('SELECT v FROM meta WHERE k=?', ['settings:' . $company]));
-    return array_merge(default_settings(), $s);
+    return $GLOBALS['__kaya_set'][$company] = array_merge(default_settings(), $s);
 }
 function default_settings(): array {
     return [
@@ -146,12 +148,13 @@ function default_settings(): array {
         'require_shift' => false, 'points_per' => 10000, 'industries' => ['retail'], 'primary_industry' => 'retail',
         'receipt_header' => '', 'receipt_footer' => 'سوپاس بۆ کڕینەکەت', 'receipt_width' => 80,
         'scale_prefix' => '21', 'scale_item_digits' => 5, 'scale_value_digits' => 5, 'scale_value_type' => 'weight',
-        'logo' => '', 'invoice_terms' => '', 'session_hours' => 12, 'idle_lock_minutes' => 0, 'min_password' => 8, 'pos_quick_cash' => [5000, 10000, 25000, 50000], 'pos_require_customer_over' => 0, 'pos_sound' => true, 'pos_auto_print' => true, 'show_usd_total' => true, 'receipt_show_barcode' => true, 'a4_signatures' => true, 'wa_invoice' => '', 'wa_debt' => '', 'default_price_currency' => '', 'demo_presets' => [180, 1440, 4320], 'receipt_logo' => true, 'custom_fields' => new stdClass(), 'gold_rates' => ['24' => 0, '22' => 0, '21' => 0, '18' => 0], 'fx_board' => [],
+        'logo' => '', 'invoice_terms' => '', 'paper' => 'a4', 'print_powered' => true, 'print_dark' => false, 'owner_phone' => '', 'session_hours' => 12, 'idle_lock_minutes' => 0, 'min_password' => 8, 'pos_quick_cash' => [5000, 10000, 25000, 50000], 'pos_require_customer_over' => 0, 'pos_sound' => true, 'pos_auto_print' => true, 'show_usd_total' => true, 'receipt_show_barcode' => true, 'a4_signatures' => true, 'wa_invoice' => '', 'wa_debt' => '', 'default_price_currency' => '', 'demo_presets' => [180, 1440, 4320], 'receipt_logo' => true, 'custom_fields' => new stdClass(), 'gold_rates' => ['24' => 0, '22' => 0, '21' => 0, '18' => 0], 'fx_board' => [],
         'service_charge_pct' => 0, 'expiry_alert_days' => 60, 'brand_color' => '#b87333', 'company_display' => '',
         'phone' => '', 'address' => '', 'public_catalog' => false, 'numbering' => [],
     ];
 }
 function set_settings(array $s, ?string $company = null): void {
+    unset($GLOBALS['__kaya_set'][$company ?: cid()]);
     $k = 'settings:' . ($company ?: cid());
     $cur = jdec(val('SELECT v FROM meta WHERE k=?', [$k]));
     $merged = jd(array_merge($cur, $s));

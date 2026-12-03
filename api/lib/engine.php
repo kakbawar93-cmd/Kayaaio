@@ -1,4 +1,5 @@
 <?php
+// © 2024-2026 KayaPC Team · Ibrahim Qandily · https://www.kayapc.org — proprietary software, all rights reserved. Unauthorized copying or redistribution is prohibited.
 // Posting engine: every business document updates stock, cash, parties and the double-entry ledger in ONE transaction.
 declare(strict_types=1);
 
@@ -244,6 +245,9 @@ function post_doc(array $in): array {
                 [$lpR, $lpW] = list_price($p, $party, $rate, (string)($in['price_list'] ?? 'retail'));
                 $price = isset($l['price']) ? (float)$l['price'] : $lpW;
                 $okPrice = !empty($p['open_price']) || abs($price - $lpR) <= max(0.01, $lpR * 0.0001) || abs($price - $lpW) <= max(0.01, $lpW * 0.0001);
+                if (!$okPrice && !empty($l['pack']) && (float)($p['pack_qty'] ?? 0) > 0 && (float)($p['pack_price'] ?? 0) > 0) { // carton / pack pricing
+                    $pc = (string)($p['price_currency'] ?? '') ?: base_cur(); $pu = (float)$p['pack_price'] * ($pc === base_cur() ? 1.0 : fx_rate($pc)) / (float)$p['pack_qty'] / $rate;
+                    $okPrice = abs($price - $pu) <= max(0.01, $pu * 0.001); if ($okPrice) $price = $pu; }
                 if (!$okPrice && !can('pos.price_override')) fail('price_override_denied:' . $p['name'], 403);
                 if (!empty($p['rx_required']) && empty($in['prescription'])) fail('prescription_required:' . $p['name']);
                 if (!empty($p['age_restricted']) && empty($in['age_verified'])) fail('age_verification_required:' . $p['name']);

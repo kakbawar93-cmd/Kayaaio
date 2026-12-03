@@ -141,6 +141,14 @@ Change them in **Admin → Roles** (permission matrix and max discount %).
 
 **21.1.1** — self-hosted fonts (no Google requests, fully offline), owner can **reset the demo company** (Admin → Companies) between client demos, exact IQD amount in the pay screen, gold items priced from the daily rate in the invoice editor, expired sessions cleaned on login, a revoked pass now shows the "access ended" screen.
 
+### 21.5.0
+- Mobile: the login screen no longer overflows on phones; hardened layout for Safari/iOS, Android Chrome, Samsung Internet and Firefox (no zoom-on-focus, safe areas, fallbacks for older Safari colours), PNG app icons for iPhone/Android home screens.
+- Offline: the whole app opens without internet (service worker shell + IndexedDB data cache); sales, payments, expenses, purchases and other documents queue offline and sync in batches with back-off; sync centre shows pending/failed items with retry; Background Sync on Android; per-company queue.
+- Sync & DB: delta pull (`changes`), idempotent batched `sync`, 12 new indexes, faster migrations (no DDL per request), SQLite WAL + tuned PRAGMAs, daily automatic backups (14 kept), integrity check in System info, MySQL strict mode.
+- Print centre: A4, A5, 80 mm, 58 mm, copies, receipt/payment vouchers, signature lines, printable party statements, end-of-day (Z) report on thermal or A4.
+- New modules: daily close (Z report + WhatsApp to owner), reorder planner → purchase order, voided-documents log, customer price checker, carton/pack units with their own barcode and price.
+- Protection: proprietary licence, copyright notices in every file, domain licence check on the API, minified release build.
+
 ### 21.4.0
 - Demo access: one-click username/password logins (1h, 3h, 1d, 3d, 7d, custom), bulk generation, WhatsApp/copy cards, live list with countdown, extend, reset password, end now, end all.
 - Sessions: device type, demo label, sign out all other devices.

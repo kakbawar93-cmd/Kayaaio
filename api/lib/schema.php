@@ -1,8 +1,11 @@
 <?php
+// © 2024-2026 KayaPC Team · Ibrahim Qandily · https://www.kayapc.org — proprietary software, all rights reserved. Unauthorized copying or redistribution is prohibited.
 // Schema, migrations (idempotent — never resets data) and first-run seeding
 declare(strict_types=1);
 
 function migrate(): void {
+    // fast path: schema already at this version → no DDL on every request
+    try { if (val("SELECT v FROM meta WHERE k='schema_version'") === KAYA_VERSION) { auto_maintenance(); return; } } catch (Throwable $e) { /* first run: meta missing */ }
     $T = is_mysql() ? 'LONGTEXT' : 'TEXT';
     $id = 'VARCHAR(64)';
     $stmts = [
@@ -31,6 +34,19 @@ function migrate(): void {
         "CREATE TABLE IF NOT EXISTS shifts (id $id PRIMARY KEY, company_id $id, user_id $id, user_name VARCHAR(190), cashbox_ids $T, opened_at VARCHAR(20), closed_at VARCHAR(20), opening $T, expected $T, counted $T, status VARCHAR(12), note VARCHAR(255))",
         "CREATE TABLE IF NOT EXISTS audit (id $id PRIMARY KEY, company_id $id NULL, user_id $id NULL, user_name VARCHAR(190), action VARCHAR(60), entity VARCHAR(60), ref VARCHAR(80), detail $T, ip VARCHAR(64), at VARCHAR(20))",
         "CREATE INDEX IF NOT EXISTS ix_audit ON audit (company_id, at)",
+        // 21.5 — hot-path indexes (idempotent sync lookups, party statements, reversals, delta pulls)
+        "CREATE INDEX IF NOT EXISTS ix_docs_uuid ON docs (company_id, client_uuid)",
+        "CREATE INDEX IF NOT EXISTS ix_docs_party ON docs (company_id, party_id, date)",
+        "CREATE INDEX IF NOT EXISTS ix_docs_number ON docs (company_id, number)",
+        "CREATE INDEX IF NOT EXISTS ix_docs_ref ON docs (ref_id)",
+        "CREATE INDEX IF NOT EXISTS ix_moves_doc ON stock_moves (doc_id)",
+        "CREATE INDEX IF NOT EXISTS ix_moves_serial ON stock_moves (company_id, serial)",
+        "CREATE INDEX IF NOT EXISTS ix_journal_doc ON journal (doc_id)",
+        "CREATE INDEX IF NOT EXISTS ix_cash_doc ON cash_moves (doc_id)",
+        "CREATE INDEX IF NOT EXISTS ix_records_upd ON records (company_id, entity, updated_at)",
+        "CREATE INDEX IF NOT EXISTS ix_sessions_user ON sessions (user_id)",
+        "CREATE INDEX IF NOT EXISTS ix_sessions_exp ON sessions (expires_at)",
+        "CREATE INDEX IF NOT EXISTS ix_fx_rates ON fx_rates (company_id, currency, date)",
     ];
     foreach ($stmts as $s) {
         if (is_mysql()) { $s = str_replace('CREATE INDEX IF NOT EXISTS', 'CREATE INDEX', $s); $s = str_replace('CREATE UNIQUE INDEX IF NOT EXISTS', 'CREATE UNIQUE INDEX', $s); }
@@ -40,8 +56,34 @@ function migrate(): void {
     add_column('access_passes', 'pass_hash', 'VARCHAR(255) NULL');
     add_column('access_passes', 'note', 'VARCHAR(255) NULL');
     ensure_accounts();
-    if (val("SELECT v FROM meta WHERE k='schema_version'") === null) ins('meta', ['k' => 'schema_version', 'v' => KAYA_VERSION]);
+    add_column('access_passes', 'username', 'VARCHAR(60) NULL');
+    try { db()->exec(is_mysql() ? 'CREATE INDEX ix_pass_user ON access_passes (username)' : 'CREATE INDEX IF NOT EXISTS ix_pass_user ON access_passes (username)'); } catch (PDOException $e) {}
+    $prev = val("SELECT v FROM meta WHERE k='schema_version'");
+    if ($prev === null) ins('meta', ['k' => 'schema_version', 'v' => KAYA_VERSION]);
     else q("UPDATE meta SET v=? WHERE k='schema_version'", [KAYA_VERSION]);
+    if ($prev !== KAYA_VERSION) {
+        $log = jdec(val("SELECT v FROM meta WHERE k='migrations'")); $log[] = ['from' => $prev, 'to' => KAYA_VERSION, 'at' => gmdate('Y-m-d H:i:s')];
+        if (val("SELECT 1 FROM meta WHERE k='migrations'")) q("UPDATE meta SET v=? WHERE k='migrations'", [jd(array_slice($log, -50))]); else ins('meta', ['k' => 'migrations', 'v' => jd($log)]);
+        if (!is_mysql()) { try { db()->exec('PRAGMA optimize'); } catch (Throwable $e) {} }
+    }
+}
+
+/** once a day: prune dead sessions, rotate automatic SQLite backups (14 kept), refresh planner stats */
+function auto_maintenance(): void {
+    $day = gmdate('Y-m-d');
+    try { if (val("SELECT v FROM meta WHERE k='maint_day'") === $day) return; } catch (Throwable $e) { return; }
+    if (val("SELECT 1 FROM meta WHERE k='maint_day'")) q("UPDATE meta SET v=? WHERE k='maint_day'", [$day]); else ins('meta', ['k' => 'maint_day', 'v' => $day]);
+    try { q('DELETE FROM sessions WHERE expires_at<?', [gmdate('Y-m-d H:i:s', time() - 86400 * 7)]); } catch (Throwable $e) {}
+    if (is_mysql() || !installed()) return;
+    try {
+        $dir = dirname((string)cfg('db_path')) . '/backups'; if (!is_dir($dir)) @mkdir($dir, 0770, true);
+        @file_put_contents($dir . '/.htaccess', "Require all denied\nDeny from all\n");
+        $f = $dir . '/kaya-' . $day . '.sqlite';
+        if (!is_file($f)) db()->exec('VACUUM INTO ' . db()->quote($f));
+        $all = glob($dir . '/kaya-*.sqlite') ?: []; sort($all);
+        foreach (array_slice($all, 0, max(0, count($all) - 14)) as $old) @unlink($old);
+        db()->exec('PRAGMA optimize');
+    } catch (Throwable $e) { error_log('kaya maintenance: ' . $e->getMessage()); }
 }
 
 function add_column(string $t, string $c, string $type): void {

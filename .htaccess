@@ -8,15 +8,23 @@ DirectoryIndex index.html
   RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
   # never serve Git metadata
   RewriteRule (^|/)\.git - [F,L]
+  # database, backups and server libraries are never public
+  RewriteRule ^(data|api/lib)(/|$) - [F,L]
   # force HTTPS
   RewriteCond %{HTTPS} !=on
   RewriteCond %{HTTP:X-Forwarded-Proto} !https
   RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 </IfModule>
-<FilesMatch "^(config\.php|config\.sample\.php|.*\.sqlite.*|.*\.md)$">
+<FilesMatch "^(config\.php|config\.sample\.php|.*\.sqlite.*|.*\.md|.*\.py|.*\.sh)$">
   Require all denied
 </FilesMatch>
+<IfModule mod_mime.c>
+  AddType application/manifest+json .webmanifest
+  AddType font/woff2 .woff2
+</IfModule>
 <IfModule mod_headers.c>
+  Header always set X-Powered-By "Kaya POS & ERP 21 (c) KayaPC - www.kayapc.org"
+  Header always set Permissions-Policy "camera=(self), microphone=(), geolocation=()"
   Header always set X-Content-Type-Options "nosniff"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
   Header always set X-Frame-Options "SAMEORIGIN"

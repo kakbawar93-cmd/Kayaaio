@@ -1,12 +1,17 @@
 <?php
-// Kaya POS & ERP 21 AIO — JSON API. Every permission is enforced here on the server.
+/**
+ * Kaya POS & ERP 21 AIO — JSON API. Every permission is enforced here on the server.
+ * © 2024-2026 KayaPC Team · Ibrahim Qandily · https://www.kayapc.org — proprietary, all rights reserved.
+ */
 declare(strict_types=1);
 require __DIR__ . '/lib/core.php';
+require __DIR__ . '/lib/license.php';
 require __DIR__ . '/lib/engine.php';
 require __DIR__ . '/lib/reports.php';
 require __DIR__ . '/lib/schema.php';
 
 header('Content-Type: application/json; charset=utf-8');
+kaya_license_gate();
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: no-store');
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') exit;
@@ -32,7 +37,7 @@ try {
         case 'status':
             $brand = null;
             if (installed()) { $co = one('SELECT id, name FROM companies WHERE is_demo=0 ORDER BY created_at LIMIT 1'); if ($co) { $s = settings($co['id']); $brand = ['name' => $s['company_display'] ?: $co['name'], 'logo' => $s['logo'], 'color' => $s['brand_color'], 'phone' => $s['phone']]; } }
-            out(['installed' => installed(), 'version' => KAYA_VERSION, 'driver' => cfg('db_driver'), 'needs_key' => cfg('setup_key_hash', 'x') !== '', 'brand' => $brand]);
+            out(['installed' => installed(), 'version' => KAYA_VERSION, 'owner' => KAYA_OWNER, 'driver' => cfg('db_driver'), 'needs_key' => cfg('setup_key_hash', 'x') !== '', 'brand' => $brand]);
         case 'install':
             if (installed()) fail('already_installed', 409); // never re-asks for a first admin once users exist
             // the public installer needs the setup key (only its SHA-256 is stored here) — override with 'setup_key_hash' in config.php or '' to disable
@@ -143,7 +148,10 @@ try {
             need('admin.settings');
             out(['version' => KAYA_VERSION, 'php' => PHP_VERSION, 'driver' => cfg('db_driver'), 'db_size' => cfg('db_driver') === 'sqlite' && is_file(cfg('db_path')) ? filesize(cfg('db_path')) : null,
                 'counts' => ['docs' => (int)val('SELECT COUNT(*) FROM docs WHERE company_id=?', [cid()]), 'products' => (int)val("SELECT COUNT(*) FROM records WHERE company_id=? AND entity='product' AND deleted=0", [cid()]), 'customers' => (int)val("SELECT COUNT(*) FROM records WHERE company_id=? AND entity='customer' AND deleted=0", [cid()]), 'users' => (int)val("SELECT COUNT(*) FROM users WHERE username NOT LIKE 'pass:%'"), 'sessions' => (int)val('SELECT COUNT(*) FROM sessions WHERE expires_at>?', [now()]), 'audit' => (int)val('SELECT COUNT(*) FROM audit')],
-                'server_time' => now(), 'timezone' => date_default_timezone_get()]);
+                'server_time' => now(), 'timezone' => date_default_timezone_get(),
+                'db_check' => cfg('db_driver') === 'sqlite' ? (string)val('PRAGMA quick_check') : 'ok',
+                'backups' => cfg('db_driver') === 'sqlite' ? array_map(fn($f) => ['file' => basename($f), 'size' => filesize($f)], array_reverse(glob(dirname((string)cfg('db_path')) . '/backups/kaya-*.sqlite') ?: [])) : [],
+                'schema' => val("SELECT v FROM meta WHERE k='schema_version'"), 'queue_api' => 'sync+changes', 'owner' => KAYA_OWNER]);
         case 'me_password':
             if (Ctx::$session['pass_id']) fail('permission_denied', 403);
             if (!password_verify((string)$in['old'], Ctx::$user['pass_hash']) || strlen((string)$in['new']) < 8) fail('password_invalid');
@@ -152,7 +160,7 @@ try {
         // ---------- master data ----------
         case 'list':
             $e = (string)$in['entity']; entity_ok($e); if (ENTITY_PERMS[$e][0]) need(ENTITY_PERMS[$e][0]);
-            $rows = array_map(fn($d) => scrub($e, $d), rec_list($e, (string)($in['q'] ?? '')));
+            $rows = array_map(fn($d) => scrub($e, $d), rec_list($e, (string)($in['q'] ?? ''), $e === 'product' ? max(100, min(30000, (int)($in['limit'] ?? 20000))) : 10000));
             if ($e === 'product' && !empty($in['with_stock'])) {
                 $q = []; foreach (all('SELECT product_id, SUM(qty) q FROM stock_moves WHERE company_id=?' . (!empty($in['warehouse_id']) ? ' AND warehouse_id=?' : '') . ' GROUP BY product_id', !empty($in['warehouse_id']) ? [cid(), $in['warehouse_id']] : [cid()]) as $x) $q[$x['product_id']] = (float)$x['q'];
                 foreach ($rows as &$row) $row['_stock'] = $q[$row['id']] ?? 0;
@@ -199,9 +207,21 @@ try {
             out(post_doc((array)$in['doc']));
         case 'sync':
             $res = [];
-            foreach ((array)$in['docs'] as $d) { try { $x = post_doc((array)$d); $res[] = ['client_uuid' => $d['client_uuid'] ?? null, 'ok' => true, 'id' => $x['id'], 'number' => $x['number'], 'duplicate' => !empty($x['duplicate'])]; }
+            $home = Ctx::$company; $mine = jdec(Ctx::$user['company_ids']);
+            foreach (array_slice((array)$in['docs'], 0, 100) as $d) { $d = (array)$d; $co = (string)($d['_company'] ?? ''); unset($d['_company'], $d['_queued_at']);
+                Ctx::$company = ($co !== '' && (in_array($co, $mine, true) || in_array('*', Ctx::$perms, true)) && !Ctx::$session['pass_id']) ? $co : $home;
+                try { $x = post_doc((array)$d); $res[] = ['client_uuid' => $d['client_uuid'] ?? null, 'ok' => true, 'id' => $x['id'], 'number' => $x['number'], 'duplicate' => !empty($x['duplicate'])]; }
                 catch (ApiError $e) { $res[] = ['client_uuid' => $d['client_uuid'] ?? null, 'ok' => false, 'error' => $e->getMessage()]; } }
-            out($res);
+            Ctx::$company = $home; out($res);
+        case 'changes': // delta pull for offline devices: records changed since a server timestamp
+            $since = (string)($in['since'] ?? '1970-01-01 00:00:00'); $out = ['server_time' => now(), 'entities' => []];
+            foreach (array_intersect((array)($in['entities'] ?? ['product', 'customer', 'supplier']), array_keys(ENTITY_PERMS)) as $e) {
+                if (ENTITY_PERMS[$e][0] && !can(ENTITY_PERMS[$e][0])) continue;
+                $rows = all('SELECT id, data, updated_at, deleted FROM records WHERE company_id=? AND entity=? AND updated_at>? ORDER BY updated_at LIMIT 5000', [cid(), $e, $since]);
+                $out['entities'][$e] = ['upsert' => array_values(array_map(function ($r) use ($e) { $d = jdec($r['data']); $d['id'] = $r['id']; $d['_updated'] = $r['updated_at']; return scrub($e, $d); }, array_filter($rows, fn($r) => !(int)$r['deleted']))),
+                    'deleted' => array_values(array_column(array_filter($rows, fn($r) => (int)$r['deleted']), 'id'))];
+            }
+            out($out);
         case 'docs':
             $types = array_filter(explode(',', (string)($in['types'] ?? '')));
             $salesT = ['sale', 'sale_return', 'quote', 'order', 'kot', 'delivery_note']; $purT = ['purchase', 'purchase_return', 'po'];
@@ -254,7 +274,7 @@ try {
             $name = (string)$in['name'];
             $from = (string)($in['from'] ?? date('Y-m-01')); $to = (string)($in['to'] ?? today());
             $pm = ['trial_balance' => 'accounting.view', 'pl' => 'accounting.view', 'balance_sheet' => 'accounting.view', 'ledger' => 'accounting.view', 'stock' => 'inventory.view',
-                'batches' => 'inventory.view', 'parties' => null, 'statement' => null, 'aging' => 'reports.view', 'sales' => 'reports.view', 'cash' => 'cash.view', 'dashboard' => 'dashboard.view', 'integrity' => 'accounting.view', 'shift' => null];
+                'batches' => 'inventory.view', 'parties' => null, 'statement' => null, 'aging' => 'reports.view', 'sales' => 'reports.view', 'cash' => 'cash.view', 'eod' => 'reports.view', 'reorder' => 'inventory.view', 'voids' => 'reports.view', 'dashboard' => 'dashboard.view', 'integrity' => 'accounting.view', 'shift' => null];
             if (!array_key_exists($name, $pm)) fail('unknown_report');
             if ($pm[$name]) need($pm[$name]);
             if (in_array($name, ['parties', 'statement'])) { if (!can('customers.view') && !can('suppliers.view') && !can('accounting.view')) need('customers.view'); }
@@ -273,6 +293,9 @@ try {
                 case 'dashboard': out(rpt_dashboard());
                 case 'integrity': out(rpt_integrity());
                 case 'shift': out(rpt_shift((string)$in['id']));
+                case 'eod': out(rpt_eod((string)($in['date'] ?? today()), (string)($in['to'] ?? ($in['date'] ?? today()))));
+                case 'reorder': out(rpt_reorder($in['warehouse_id'] ?? null));
+                case 'voids': out(rpt_voids($from, $to));
             }
             break;
 

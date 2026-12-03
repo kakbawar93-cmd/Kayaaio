@@ -1,321 +1,51 @@
-// Kaya 21 — app shell, auth screens, router, navigation, command palette, offline sync
-import { eyeToggles, THEMES, setIdent, applyAppearance } from './core.js';
-import { ic } from './icons.js';
-import { S, t, api, $, $$, esc, can, canAny, setLang, setTheme, LANGS, toast, fail, errText, modal, money, num, list, debounce, today } from './core.js';
-import { IND, indName } from './industry.js';
-import * as pos from './pos.js';
-import * as docs from './docs.js';
-import * as masters from './masters.js';
-import * as finance from './finance.js';
-import * as industry from './industry.js';
-import * as admin from './admin.js';
-import * as dash from './dashboard.js';
-import * as extras from './extras.js';
-import { applyBrand, bell, SWATCHES, readImage } from './extras.js';
-
-const ROUTES = { ...dash.routes, ...pos.routes, ...docs.routes, ...masters.routes, ...finance.routes, ...industry.routes, ...admin.routes, ...extras.routes };
-
-const NAV = () => [
-  { g: 'grp_ops', k: 'nav_dashboard', i: 'layout-dashboard', to: 'dash', p: ['dashboard.view'] },
-  { k: 'nav_pos', i: 'scan-barcode', to: 'pos', p: ['pos.sell'], hot: true },
-  { k: 'calendar', i: 'calendar-days', to: 'calendar', p: ['dashboard.view', 'sales.view', 'industry.use'] },
-  { g: 'grp_sales', k: 'nav_sales', i: 'trending-up', p: ['sales.view', 'pos.sell'], kids: [['invoices', 'docs/sales'], ['quotes', 'docs/quotes'], ['orders', 'docs/orders'], ['returns', 'docs/returns'], ['installments', 'e/installment'], ['giftcards', 'giftcards'], ['promotions', 'e/promotion'], ['shifts', 'shifts']] },
-  { k: 'nav_crm', i: 'users', p: ['customers.view'], kids: [['customers', 'parties/customer'], ['leads', 'kanban/lead'], ['tickets', 'e/ticket'], ['campaigns', 'campaigns']] },
-  { g: 'grp_stock', k: 'nav_purchases', i: 'truck', p: ['purchases.view', 'suppliers.view'], kids: [['purchase_invoices', 'docs/purchases'], ['pos_orders', 'docs/po'], ['suppliers', 'parties/supplier']] },
-  { k: 'nav_inventory', i: 'package', p: ['inventory.view'], kids: [['products', 'products'], ['categories', 'e/category'], ['stock', 'stock'], ['batches', 'batches'], ['transfers', 'docs/transfers'], ['adjustments', 'count'], ['serial_lookup', 'serial'], ['labels', 'labels']] },
-  { g: 'grp_finance', k: 'nav_finance', i: 'wallet', p: ['cash.view', 'accounting.view'], kids: [['debts', 'debts'], ['cash', 'cash'], ['fx', 'fx'], ['expenses', 'docs/money'], ['assets_t', 'assets'], ['coa', 'coa'], ['journal', 'journal'], ['ledger', 'ledger'], ['trial_balance', 'rep/trial_balance'], ['pl', 'rep/pl'], ['balance_sheet', 'rep/balance_sheet'], ['aging', 'aging'], ['integrity', 'integrity']] },
-  { g: 'grp_business', k: 'nav_industries', i: 'store', p: ['industry.use'], kids: (S.boot?.settings?.industries || []).filter(k => IND[k]).map(k => [indName(k), 'ind/' + k, IND[k].icon]).concat([['jobs', 'jobs'], ['kds', 'kds']]) },
-  { k: 'nav_hr', i: 'id-card', p: ['hr.view'], kids: [['employees', 'e/employee'], ['attendance', 'attendance'], ['leave', 'e/leave'], ['payroll', 'payroll']] },
-  { g: 'grp_manage', k: 'nav_reports', i: 'chart-column', p: ['reports.view'], kids: [['debts', 'debts'], ['sales_analytics', 'rep/sales'], ['stock', 'stock'], ['aging', 'aging'], ['pl', 'rep/pl'], ['shifts', 'shifts']] },
-  { k: 'nav_admin', i: 'settings', p: ['admin.users', 'admin.settings', 'admin.passes', 'admin.audit', 'admin.backup'], kids: [['passes', 'admin/passes', null, 'admin.passes'], ['users', 'admin/users', null, 'admin.users'], ['roles', 'admin/roles', null, 'admin.roles'], ['sessions', 'admin/sessions', null, 'admin.users'], ['audit', 'admin/audit', null, 'admin.audit'], ['settings', 'admin/settings', null, 'admin.settings'], ['companies', 'admin/companies', null, 'admin.settings'], ['backup', 'admin/backup', null, 'admin.backup']] },
-];
-
-// ---------------- boot ----------------
-setLang(S.lang); setTheme(S.theme);
-window.addEventListener('kaya:logout', e => { const ended = e.detail === 'pass_ended' || !!S.boot?.pass; S.token = ''; localStorage.removeItem('kaya_token'); S.boot = null; ended ? passEnded() : start(); });
-window.addEventListener('hashchange', () => S.boot && route());
-window.addEventListener('online', () => { S.online = true; pos.syncQueue(); renderNet(); });
-window.addEventListener('offline', () => { S.online = false; renderNet(); });
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
-start();
-
-async function start() {
-  const app = $('#app');
-  const pm = location.hash.match(/^#\/pass\/([A-Z0-9-]+)/i);
-  if (!S.token) {
-    let st; try { st = await api('status'); } catch (e) { app.innerHTML = `<div class="center-screen"><div class="card pad"><h2>Kaya 21</h2><p>${esc(errText(e))}</p><button class="btn primary" onclick="location.reload()">↻</button></div></div>`; return; }
-    S.status = st; if (st.brand?.color) applyBrand(st.brand.color);
-    if (!st.installed) return installScreen(st);
-    if (sessionStorage.getItem('kaya_pass_ended') === '1' && !pm) return passEnded();
-    return loginScreen(pm ? pm[1] : '');
-  }
-  try { S.boot = await api('boot'); }
-  catch (e) {
-    if (e.code === 'network') { const c = localStorage.getItem('kaya_boot'); if (c) { S.boot = JSON.parse(c); toast(t('offline_q'), 'warn'); } else { app.innerHTML = `<div class="center-screen"><p>${t('err_network')}</p></div>`; return; } }
-    else { S.token = ''; localStorage.removeItem('kaya_token'); return loginScreen(); }
-  }
-  localStorage.setItem('kaya_boot', JSON.stringify(S.boot)); applyBrand(S.boot.settings.brand_color);
-  if (pm) location.hash = '#/dash';
-  shell(); route(); pos.syncQueue(); setInterval(pos.syncQueue, 20000);
-}
-
-// ---------------- screens ----------------
-function langPicker() { return `<div class="lang-pick">${LANGS.map(l => `<button class="${S.lang === l.code ? 'on' : ''}" data-lang="${l.code}">${l.name}</button>`).join('')}</div>`; }
-function bindLang(root, redraw) { $$('[data-lang]', root).forEach(b => b.onclick = () => { setLang(b.dataset.lang); redraw(); }); }
-function brand() { const L = S.boot?.settings?.logo || S.status?.brand?.logo; const N = S.boot?.settings?.company_display || S.status?.brand?.name; return `<div class="brand-lockup fam"><span class="logo">${L ? `<img src="${esc(L)}" alt="">` : 'K'}</span><span><b>${esc(N || 'KayaPC')}</b><small>Kaya POS & ERP 21</small></span></div>`; }
-
-function loginScreen(code = '') {
-  const app = $('#app');
-  const draw = () => {
-    const B = S.status?.brand || {};
-    app.innerHTML = `<div class="auth"><div class="auth-art"><div>${brand()}<h1>${t('login_h1')}<br><em>${t('login_h2')}</em></h1><p>${t('login_p')}</p>
-      <ul class="auth-feats"><li>${ic('scan-barcode')} ${t('login_f1')}</li><li>${ic('store')} ${t('login_f2')}</li><li>${ic('arrow-left-right')} ${t('login_f3')}</li><li>${ic('cloud-off')} ${t('login_f4')}</li></ul></div><small>${esc(B.phone || '')}${B.phone ? ' · ' : ''}Kaya POS & ERP 21 · kayapc.org</small></div>
-    <div class="auth-form">${langPicker()}<div class="card"><div><h2>${t('welcome')}</h2><p class="muted" style="margin:.2rem 0 0">${t('login_hint')}</p></div>
-      <div class="seg" role="tablist"><button class="on" data-tab="pw">${ic('user')} ${t('login')}</button><button data-tab="code">${ic('ticket')} ${t('access_code')}</button></div>
-      <form id="f-pw"><label class="fld"><span>${t('username')}</span><span class="fld-ic">${ic('user')}<input name="u" autocomplete="username" required dir="ltr" value="${esc(localStorage.getItem('kaya_last_user') || '')}"></span></label><label class="fld"><span>${t('password')}</span><span class="fld-ic">${ic('lock')}<input name="p" type="password" autocomplete="current-password" required dir="ltr"></span></label><small class="warn-t" id="caps" hidden>⇪ Caps Lock</small><label class="fld check"><input type="checkbox" name="rem" ${localStorage.getItem('kaya_last_user') ? 'checked' : ''}><span>${t('remember_user')}</span></label><button class="btn primary block lg">${ic('key-round')} ${t('login')}</button></form>
-      <form id="f-code" hidden><p class="muted">${t('have_code')}</p><label class="fld"><span>${t('access_code')}</span><input name="c" required dir="ltr" class="code-input" placeholder="XXXXX-XXXXX" value="${esc(code)}"></label><button class="btn primary block lg">${ic('ticket')} ${t('login')}</button></form>
-      <p class="err" id="lerr"></p><div class="auth-chips"><span>${ic('shield-check')} ${t('secure_conn')}</span><span>${ic(navigator.onLine ? 'wifi' : 'wifi-off')} ${navigator.onLine ? 'Online' : 'Offline'}</span></div></div><p class="muted sm center">${t('powered')} · v${esc(S.status?.version || '')}</p></div></div>`;
-    bindLang(app, draw); eyeToggles(app);
-    const tab = k => { $$('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === k)); $('#f-pw').hidden = k !== 'pw'; $('#f-code').hidden = k !== 'code'; };
-    $$('[data-tab]').forEach(b => b.onclick = () => tab(b.dataset.tab));
-    if (code) tab('code');
-    $('#f-pw [name=p]').addEventListener('keyup', e => { $('#caps').hidden = !(e.getModifierState && e.getModifierState('CapsLock')); });
-    $('#f-pw').onsubmit = async e => { e.preventDefault(); const f = e.target; f.rem.checked ? localStorage.setItem('kaya_last_user', f.u.value) : localStorage.removeItem('kaya_last_user'); try { const r = await api('login', { username: f.u.value, password: f.p.value }); done(r); } catch (er) { $('#lerr').textContent = errText(er); } };
-    $('#f-code').onsubmit = async e => { e.preventDefault(); try { const r = await api('pass_login', { code: e.target.c.value }); done(r); } catch (er) { $('#lerr').textContent = errText(er); } };
-  };
-  const done = r => { S.token = r.token; localStorage.setItem('kaya_token', r.token); sessionStorage.removeItem('kaya_pass_ended'); if (!location.hash || location.hash.startsWith('#/pass')) location.hash = '#/dash'; start(); };
-  draw();
-}
-
-function passEnded() {
-  sessionStorage.setItem('kaya_pass_ended', '1');
-  $('#app').innerHTML = `<div class="center-screen"><div class="card pad ended">${brand()}<h2>⏱ ${t('pass_ended_t')}</h2><p>${t('pass_ended_d')}</p><div class="row gap center"><a class="btn primary" href="https://wa.me/9647701232180" target="_blank" rel="noopener">WhatsApp 0770 123 2180</a><a class="btn ghost" href="https://www.kayapc.org" target="_blank" rel="noopener">kayapc.org</a></div><button class="btn ghost sm" onclick="sessionStorage.removeItem('kaya_pass_ended');location.hash='';location.reload()">${t('login')}</button></div></div>`;
-}
-
-function installScreen(st = {}) {
-  const app = $('#app');
-  const W = { step: 0, key: '', company: '', phone: '', city: '', address: '', base: 'IQD', logo: '', color: '#b87333', footer: 'سوپاس بۆ کڕینەکەت', inds: new Set(['retail']), name: '', username: '', password: '', password2: '', demo: true };
-  const steps = [['🔑', 'wz_key'], ['🏢', 'wz_business'], ['🎨', 'wz_brand'], ['⬡', 'industries'], ['👤', 'wz_owner'], ['✓', 'wz_review']];
-  const needKey = st.needs_key !== false;
-  if (!needKey) W.step = 1;
-  const field = (k, label, attrs = '') => `<label class="fld"><span>${label}</span><input data-w="${k}" value="${esc(W[k])}" ${attrs}></label>`;
-  const body = () => {
-    switch (W.step) {
-      case 0: return `<p class="muted">${t('wz_key_d')}</p><label class="fld"><span>🔑 ${t('setup_key')}</span><input data-w="key" value="${esc(W.key)}" dir="ltr" class="code-input" placeholder="KAYA-XXXXXXXX-XXXXXXXX" autocomplete="off" autofocus></label>`;
-      case 1: return `<div class="grid-form">${field('company', t('company_name'), 'required autofocus')}${field('phone', t('phone'), 'dir="ltr" inputmode="tel" placeholder="0750 000 0000"')}${field('city', t('city'), 'placeholder="هەولێر"')}${field('address', t('address'))}<label class="fld"><span>${t('base_currency')}</span><select data-w="base">${['IQD', 'USD', 'EUR', 'TRY'].map(c => `<option ${W.base === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label></div>`;
-      case 2: return `<div class="grid2"><div><label class="fld"><span>${t('logo')}</span><label class="logo-drop">${W.logo ? `<img src="${esc(W.logo)}" alt="">` : `<span>＋ ${t('upload')}</span>`}<input type="file" accept="image/*" id="w-logo" hidden></label></label>${W.logo ? `<button class="btn ghost sm" id="w-nologo">✕</button>` : ''}
-        <label class="fld"><span>${t('brand_color')}</span><div class="swatches">${SWATCHES.map(c => `<button type="button" class="sw ${W.color === c ? 'on' : ''}" style="--c:${c}" data-c="${c}"></button>`).join('')}<input type="color" data-w="color" value="${W.color}"></div></label>
-        ${field('footer', t('receipt_footer'))}</div><div><small class="muted">${t('preview')}</small><div class="wz-preview" id="wzp" style="--copper:${W.color}"><div class="wzp-top">${W.logo ? `<img src="${esc(W.logo)}">` : `<span class="wzp-k">K</span>`}<b>${esc(W.company || 'KayaPC')}</b></div><div class="wzp-btn">⌁ ${t('nav_pos')}</div><div class="wzp-kpi"><small>${t('today_sales')}</small><b>1,250,000 ${W.base}</b></div><div class="rcpt wzp-r"><div class="r-c">${W.logo ? `<img class="r-logo" src="${esc(W.logo)}">` : ''}<b>${esc(W.company || '')}</b><small dir="ltr">${esc(W.phone)}</small></div><div class="r-tot"><div class="r-g"><span>${t('total')}</span><b>25,000</b></div></div><div class="r-c"><small>${esc(W.footer)}</small></div></div></div></div></div>`;
-      case 3: return `<p class="muted">${t('choose_industries')}</p><div class="ind-grid">${Object.entries(IND).map(([k, v]) => `<button type="button" class="ind-pick ${W.inds.has(k) ? 'on' : ''}" data-k="${k}"><span>${v.icon}</span>${esc(indName(k))}</button>`).join('')}</div><div class="row gap"><button type="button" class="btn ghost sm" id="w-all">✓ ${t('all')}</button><button type="button" class="btn ghost sm" id="w-none">✕</button></div>`;
-      case 4: return `<div class="grid-form">${field('name', t('your_name'), 'required autofocus')}${field('username', t('username'), 'dir="ltr" autocomplete="username" required minlength="3"')}<label class="fld"><span>${t('password')} (8+)</span><input data-w="password" type="password" value="${esc(W.password)}" dir="ltr" autocomplete="new-password"></label><label class="fld"><span>${t('password')} ✓</span><input data-w="password2" type="password" value="${esc(W.password2)}" dir="ltr" autocomplete="new-password"></label></div><div class="pw-meter"><i style="width:${Math.min(100, W.password.length * 8)}%;background:${W.password.length >= 12 ? 'var(--good)' : W.password.length >= 8 ? 'var(--warn)' : 'var(--bad)'}"></i></div>
-        <label class="fld check"><input type="checkbox" data-w="demo" ${W.demo ? 'checked' : ''}><span>${t('with_demo')}</span></label>`;
-      case 5: return `<div class="wz-sum">${W.logo ? `<img src="${esc(W.logo)}">` : ''}<dl><dt>${t('company_name')}</dt><dd>${esc(W.company)}</dd><dt>${t('phone')}</dt><dd dir="ltr">${esc(W.phone || '—')}</dd><dt>${t('base_currency')}</dt><dd>${W.base}</dd><dt>${t('industries')}</dt><dd>${[...W.inds].map(k => IND[k].icon + ' ' + esc(indName(k))).join(' · ')}</dd><dt>${t('username')}</dt><dd dir="ltr">${esc(W.username)}</dd><dt>${t('with_demo')}</dt><dd>${W.demo ? '✓' : '✕'}</dd></dl></div>`;
-    }
-  };
-  const valid = () => {
-    if (W.step === 0 && !/^KAYA-/i.test(W.key.trim())) return t('err_setup_key_invalid');
-    if (W.step === 1 && !W.company.trim()) return t('company_name') + ' *';
-    if (W.step === 3 && !W.inds.size) return t('choose_industries');
-    if (W.step === 4) { if (!W.name.trim() || W.username.trim().length < 3) return t('username') + ' *'; if (W.password.length < 8) return t('password') + ' (8+)'; if (W.password !== W.password2) return t('wz_pw_match'); }
-    return '';
-  };
-  const refreshPreview = () => { const old = $('#wzp', app); if (!old) return; const tmp = document.createElement('div'); tmp.innerHTML = body(); const nw = tmp.querySelector('#wzp'); if (nw) old.replaceWith(nw); $$('.sw', app).forEach(b => b.classList.toggle('on', b.dataset.c === W.color)); const ci = $('[data-w=color]', app); if (ci && ci.value !== W.color) ci.value = W.color; };
-  const draw = () => {
-    app.innerHTML = `<div class="install">${langPicker()}<div class="card pad wz"><div class="row between wrap gap">${brand()}<span class="chip info">v${esc(st.version || '')}</span></div><h2>${t('install_t')}</h2><p class="muted">${t('install_d')}</p>
-      <ol class="wz-steps">${steps.map(([i, k], n) => `<li class="${n === W.step ? 'on' : n < W.step ? 'done' : ''}"><span>${n < W.step ? '✓' : i}</span><small>${t(k)}</small></li>`).join('')}</ol>
-      <form id="wz" autocomplete="off"><div class="wz-body">${body()}</div><p class="err" id="werr"></p>
-      <div class="row between"><button type="button" class="btn ghost" id="wb" ${W.step === (needKey ? 0 : 1) ? 'disabled' : ''}>‹ ${t('back')}</button><button class="btn primary lg" id="wn">${W.step === 5 ? '🚀 ' + t('start') : t('next') + ' ›'}</button></div></form></div></div>`;
-    bindLang(app, draw); eyeToggles(app);
-    $$('[data-w]', app).forEach(i => i.addEventListener(i.type === 'checkbox' ? 'change' : 'input', () => {
-      W[i.dataset.w] = i.type === 'checkbox' ? i.checked : i.value;
-      // update only the parts that depend on this value — never re-render the form while typing (keeps focus & cursor)
-      if (i.dataset.w === 'password') { const bar = $('.pw-meter i', app); if (bar) { bar.style.width = Math.min(100, W.password.length * 8) + '%'; bar.style.background = W.password.length >= 12 ? 'var(--good)' : W.password.length >= 8 ? 'var(--warn)' : 'var(--bad)'; } }
-      if (W.step === 2) refreshPreview();
-      $('#werr').textContent = '';
-    }));
-    $$('.sw', app).forEach(b => b.onclick = () => { W.color = b.dataset.c; refreshPreview(); });
-    $$('.ind-pick', app).forEach(b => b.onclick = () => { W.inds.has(b.dataset.k) ? W.inds.delete(b.dataset.k) : W.inds.add(b.dataset.k); b.classList.toggle('on'); });
-    $('#w-all') && ($('#w-all').onclick = () => { Object.keys(IND).forEach(k => W.inds.add(k)); draw(); }); $('#w-none') && ($('#w-none').onclick = () => { W.inds.clear(); draw(); });
-    $('#w-logo') && ($('#w-logo').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { W.logo = await readImage(f, 360); draw(); } catch { toast(t('error'), 'bad'); } });
-    $('#w-nologo') && ($('#w-nologo').onclick = () => { W.logo = ''; draw(); });
-    $('#wb').onclick = () => { W.step--; draw(); };
-    $('#wz').onsubmit = async e => {
-      e.preventDefault(); const er = valid(); if (er) { $('#werr').textContent = er; return; }
-      if (W.step < 5) { W.step++; draw(); return; }
-      const btn = $('#wn'); btn.disabled = true; btn.textContent = t('loading');
-      try {
-        const r = await api('install', { setup_key: W.key.trim(), company: W.company.trim(), phone: W.phone, city: W.city, address: W.address, base_currency: W.base, logo: W.logo, brand_color: W.color, receipt_footer: W.footer, receipt_header: '', name: W.name.trim(), username: W.username.trim(), password: W.password, demo: W.demo, industries: [...W.inds], lang: S.lang });
-        S.token = r.token; localStorage.setItem('kaya_token', r.token); sessionStorage.removeItem('kaya_pass_ended'); localStorage.removeItem('kaya_gs_hide'); location.hash = '#/dash'; start();
-      } catch (er2) { if (er2.code === 'setup_key_invalid') W.step = 0; draw(); $('#werr').textContent = errText(er2); }
-    };
-    if (lastStep !== W.step) { lastStep = W.step; setTimeout(() => $('[autofocus]', app)?.focus(), 30); }
-  };
-  let lastStep = -1;
-  draw();
-}
-
-// ---------------- shell ----------------
-function shell() {
-  const b = S.boot; const co = b.companies.find(c => c.id === b.company);
-  const L = b.settings.logo; const shop = b.settings.company_display || co?.name || 'Kaya';
-  const role = b.user.is_pass ? '🎟 ' + t('passes') : (b.perms.includes('*') ? t('owner') : t('user'));
-  $('#app').innerHTML = `<div class="shell">
+/*! Kaya POS & ERP 21 · © 2024-2026 KayaPC Team · Ibrahim Qandily · https://www.kayapc.org — proprietary software, all rights reserved. Unauthorized copying or redistribution is prohibited. */var P,ie;import{eyeToggles as R,THEMES as le,setIdent as re,applyAppearance as ce}from"./core.js";import{ic as b}from"./icons.js";import{S as n,t as a,api as h,$ as d,$$ as y,esc as p,can as L,canAny as Q,setLang as q,setTheme as H,LANGS as E,toast as z,fail as de,errText as k,modal as I,money as pe,num as ue,list as U,queueFailed as B,retryFailed as F,dropFailed as me,syncQueue as K}from"./core.js";import{IND as C,indName as O}from"./industry.js";import*as j from"./pos.js";import*as be from"./print.js";import*as ge from"./docs.js";import*as $e from"./masters.js";import*as he from"./finance.js";import*as ve from"./industry.js";import*as fe from"./admin.js";import*as we from"./dashboard.js";import*as ye from"./extras.js";import{applyBrand as T,bell as ke,SWATCHES as _e,readImage as Se}from"./extras.js";const J={...we.routes,...j.routes,...ge.routes,...$e.routes,...he.routes,...ve.routes,...fe.routes,...ye.routes,...be.routes},Y=()=>{var t,s;return[{g:"grp_ops",k:"nav_dashboard",i:"layout-dashboard",to:"dash",p:["dashboard.view"]},{k:"nav_pos",i:"scan-barcode",to:"pos",p:["pos.sell"],hot:!0},{k:"calendar",i:"calendar-days",to:"calendar",p:["dashboard.view","sales.view","industry.use"]},{g:"grp_sales",k:"nav_sales",i:"trending-up",p:["sales.view","pos.sell"],kids:[["invoices","docs/sales"],["quotes","docs/quotes"],["orders","docs/orders"],["returns","docs/returns"],["installments","e/installment"],["giftcards","giftcards"],["promotions","e/promotion"],["shifts","shifts"]]},{k:"nav_crm",i:"users",p:["customers.view"],kids:[["customers","parties/customer"],["leads","kanban/lead"],["tickets","e/ticket"],["campaigns","campaigns"]]},{g:"grp_stock",k:"nav_purchases",i:"truck",p:["purchases.view","suppliers.view"],kids:[["purchase_invoices","docs/purchases"],["pos_orders","docs/po"],["suppliers","parties/supplier"]]},{k:"nav_inventory",i:"package",p:["inventory.view"],kids:[["products","products"],["categories","e/category"],["stock","stock"],["reorder","reorder"],["pricecheck","pricecheck"],["batches","batches"],["transfers","docs/transfers"],["adjustments","count"],["serial_lookup","serial"],["labels","labels"]]},{g:"grp_finance",k:"nav_finance",i:"wallet",p:["cash.view","accounting.view"],kids:[["debts","debts"],["cash","cash"],["fx","fx"],["expenses","docs/money"],["assets_t","assets"],["coa","coa"],["journal","journal"],["ledger","ledger"],["trial_balance","rep/trial_balance"],["pl","rep/pl"],["balance_sheet","rep/balance_sheet"],["aging","aging"],["integrity","integrity"]]},{g:"grp_business",k:"nav_industries",i:"store",p:["industry.use"],kids:(((s=(t=n.boot)==null?void 0:t.settings)==null?void 0:s.industries)||[]).filter(e=>C[e]).map(e=>[O(e),"ind/"+e,C[e].icon]).concat([["jobs","jobs"],["kds","kds"]])},{k:"nav_hr",i:"id-card",p:["hr.view"],kids:[["employees","e/employee"],["attendance","attendance"],["leave","e/leave"],["payroll","payroll"]]},{g:"grp_manage",k:"nav_reports",i:"chart-column",p:["reports.view"],kids:[["eod","eod"],["debts","debts"],["sales_analytics","rep/sales"],["void_log","voids"],["stock","stock"],["aging","aging"],["pl","rep/pl"],["shifts","shifts"]]},{k:"nav_admin",i:"settings",p:["admin.users","admin.settings","admin.passes","admin.audit","admin.backup"],kids:[["passes","admin/passes",null,"admin.passes"],["users","admin/users",null,"admin.users"],["roles","admin/roles",null,"admin.roles"],["sessions","admin/sessions",null,"admin.users"],["audit","admin/audit",null,"admin.audit"],["settings","admin/settings",null,"admin.settings"],["companies","admin/companies",null,"admin.settings"],["backup","admin/backup",null,"admin.backup"]]}]};q(n.lang),H(n.theme),window.addEventListener("kaya:logout",t=>{var e;const s=t.detail==="pass_ended"||!!((e=n.boot)!=null&&e.pass);n.token="",localStorage.removeItem("kaya_token"),n.boot=null,s?ee():_()}),window.addEventListener("hashchange",()=>n.boot&&S()),window.addEventListener("online",()=>{n.online=!0,j.syncQueue(),x()}),window.addEventListener("offline",()=>{n.online=!1,x()});try{console.log(`%cKaya POS & ERP 21%c
+© KayaPC Team · Ibrahim Qandily · www.kayapc.org
+Proprietary software — copying or redistribution is prohibited.`,"font:900 22px sans-serif;color:#0f766e","font:13px sans-serif;color:#555")}catch{}"serviceWorker"in navigator&&location.protocol!=="file:"&&navigator.serviceWorker.register("sw.js").catch(()=>{}),_();async function _(){var e;const t=d("#app"),s=location.hash.match(/^#\/pass\/([A-Z0-9-]+)/i);if(!n.token){let i;try{i=await h("status")}catch(r){t.innerHTML=`<div class="center-screen"><div class="card pad"><h2>Kaya 21</h2><p>${p(k(r))}</p><button class="btn primary" onclick="location.reload()">↻</button></div></div>`;return}return n.status=i,(e=i.brand)!=null&&e.color&&T(i.brand.color),i.installed?sessionStorage.getItem("kaya_pass_ended")==="1"&&!s?ee():V(s?s[1]:""):Le(i)}try{n.boot=await h("boot")}catch(i){if(i.code==="network"){const r=localStorage.getItem("kaya_boot");if(r)n.boot=JSON.parse(r),z(a("offline_q"),"warn");else{t.innerHTML=`<div class="center-screen"><p>${a("err_network")}</p></div>`;return}}else return n.token="",localStorage.removeItem("kaya_token"),V()}localStorage.setItem("kaya_boot",JSON.stringify(n.boot)),T(n.boot.settings.brand_color),s&&(location.hash="#/dash"),X(),S(),j.syncQueue(),setInterval(j.syncQueue,2e4)}function Z(){return`<div class="lang-pick">${E.map(t=>`<button class="${n.lang===t.code?"on":""}" data-lang="${t.code}">${t.name}</button>`).join("")}</div>`}function G(t,s){y("[data-lang]",t).forEach(e=>e.onclick=()=>{q(e.dataset.lang),s()})}function M(){var e,i,r,l,u,o,m,g;const t=((i=(e=n.boot)==null?void 0:e.settings)==null?void 0:i.logo)||((l=(r=n.status)==null?void 0:r.brand)==null?void 0:l.logo),s=((o=(u=n.boot)==null?void 0:u.settings)==null?void 0:o.company_display)||((g=(m=n.status)==null?void 0:m.brand)==null?void 0:g.name);return`<div class="brand-lockup fam"><span class="logo">${t?`<img src="${p(t)}" alt="">`:"K"}</span><span><b>${p(s||"KayaPC")}</b><small>Kaya POS & ERP 21</small></span></div>`}function V(t=""){const s=d("#app"),e=()=>{var u,o;const r=((u=n.status)==null?void 0:u.brand)||{};s.innerHTML=`<div class="auth"><div class="auth-art"><div>${M()}<h1>${a("login_h1")}<br><em>${a("login_h2")}</em></h1><p>${a("login_p")}</p>
+      <ul class="auth-feats"><li>${b("scan-barcode")} ${a("login_f1")}</li><li>${b("store")} ${a("login_f2")}</li><li>${b("arrow-left-right")} ${a("login_f3")}</li><li>${b("cloud-off")} ${a("login_f4")}</li></ul></div><small>${r.phone?`<bdi dir="ltr">${p(r.phone)}</bdi> · `:""}Kaya POS & ERP 21 · <a href="https://www.kayapc.org" target="_blank" rel="noopener" style="color:inherit">© KayaPC</a></small></div>
+    <div class="auth-form">${Z()}<div class="card"><div><h2>${a("welcome")}</h2><p class="muted" style="margin:.2rem 0 0">${a("login_hint")}</p></div>
+      <div class="seg" role="tablist"><button class="on" data-tab="pw">${b("user")} ${a("login")}</button><button data-tab="code">${b("ticket")} ${a("access_code")}</button></div>
+      <form id="f-pw"><label class="fld"><span>${a("username")}</span><span class="fld-ic">${b("user")}<input name="u" autocomplete="username" required dir="ltr" value="${p(localStorage.getItem("kaya_last_user")||"")}"></span></label><label class="fld"><span>${a("password")}</span><span class="fld-ic">${b("lock")}<input name="p" type="password" autocomplete="current-password" required dir="ltr"></span></label><small class="warn-t" id="caps" hidden>⇪ Caps Lock</small><label class="fld check"><input type="checkbox" name="rem" ${localStorage.getItem("kaya_last_user")?"checked":""}><span>${a("remember_user")}</span></label><button class="btn primary block lg">${b("key-round")} ${a("login")}</button></form>
+      <form id="f-code" hidden><p class="muted">${a("have_code")}</p><label class="fld"><span>${a("access_code")}</span><input name="c" required dir="ltr" class="code-input" placeholder="XXXXX-XXXXX" value="${p(t)}"></label><button class="btn primary block lg">${b("ticket")} ${a("login")}</button></form>
+      <p class="err" id="lerr"></p><div class="auth-chips"><span>${b("shield-check")} ${a("secure_conn")}</span><span>${b(navigator.onLine?"wifi":"wifi-off")} ${navigator.onLine?"Online":"Offline"}</span></div></div><p class="muted sm center">${a("powered")} · v${p(((o=n.status)==null?void 0:o.version)||"")}</p></div></div>`,G(s,e),R(s);const l=m=>{y("[data-tab]").forEach(g=>g.classList.toggle("on",g.dataset.tab===m)),d("#f-pw").hidden=m!=="pw",d("#f-code").hidden=m!=="code"};y("[data-tab]").forEach(m=>m.onclick=()=>l(m.dataset.tab)),t&&l("code"),d("#f-pw [name=p]").addEventListener("keyup",m=>{d("#caps").hidden=!(m.getModifierState&&m.getModifierState("CapsLock"))}),d("#f-pw").onsubmit=async m=>{m.preventDefault();const g=m.target;g.rem.checked?localStorage.setItem("kaya_last_user",g.u.value):localStorage.removeItem("kaya_last_user");try{const f=await h("login",{username:g.u.value,password:g.p.value});i(f)}catch(f){d("#lerr").textContent=k(f)}},d("#f-code").onsubmit=async m=>{m.preventDefault();try{const g=await h("pass_login",{code:m.target.c.value});i(g)}catch(g){d("#lerr").textContent=k(g)}}},i=r=>{n.token=r.token,localStorage.setItem("kaya_token",r.token),sessionStorage.removeItem("kaya_pass_ended"),(!location.hash||location.hash.startsWith("#/pass"))&&(location.hash="#/dash"),_()};e()}function ee(){sessionStorage.setItem("kaya_pass_ended","1"),d("#app").innerHTML=`<div class="center-screen"><div class="card pad ended">${M()}<h2>⏱ ${a("pass_ended_t")}</h2><p>${a("pass_ended_d")}</p><div class="row gap center"><a class="btn primary" href="https://wa.me/9647701232180" target="_blank" rel="noopener">WhatsApp 0770 123 2180</a><a class="btn ghost" href="https://www.kayapc.org" target="_blank" rel="noopener">kayapc.org</a></div><button class="btn ghost sm" onclick="sessionStorage.removeItem('kaya_pass_ended');location.hash='';location.reload()">${a("login")}</button></div></div>`}function Le(t={}){const s=d("#app"),e={step:0,key:"",company:"",phone:"",city:"",address:"",base:"IQD",logo:"",color:"#b87333",footer:"سوپاس بۆ کڕینەکەت",inds:new Set(["retail"]),name:"",username:"",password:"",password2:"",demo:!0},i=[["🔑","wz_key"],["🏢","wz_business"],["🎨","wz_brand"],["⬡","industries"],["👤","wz_owner"],["✓","wz_review"]],r=t.needs_key!==!1;r||(e.step=1);const l=(c,$,v="")=>`<label class="fld"><span>${$}</span><input data-w="${c}" value="${p(e[c])}" ${v}></label>`,u=()=>{switch(e.step){case 0:return`<p class="muted">${a("wz_key_d")}</p><label class="fld"><span>🔑 ${a("setup_key")}</span><input data-w="key" value="${p(e.key)}" dir="ltr" class="code-input" placeholder="KAYA-XXXXXXXX-XXXXXXXX" autocomplete="off" autofocus></label>`;case 1:return`<div class="grid-form">${l("company",a("company_name"),"required autofocus")}${l("phone",a("phone"),'dir="ltr" inputmode="tel" placeholder="0750 000 0000"')}${l("city",a("city"),'placeholder="هەولێر"')}${l("address",a("address"))}<label class="fld"><span>${a("base_currency")}</span><select data-w="base">${["IQD","USD","EUR","TRY"].map(c=>`<option ${e.base===c?"selected":""}>${c}</option>`).join("")}</select></label></div>`;case 2:return`<div class="grid2"><div><label class="fld"><span>${a("logo")}</span><label class="logo-drop">${e.logo?`<img src="${p(e.logo)}" alt="">`:`<span>＋ ${a("upload")}</span>`}<input type="file" accept="image/*" id="w-logo" hidden></label></label>${e.logo?'<button class="btn ghost sm" id="w-nologo">✕</button>':""}
+        <label class="fld"><span>${a("brand_color")}</span><div class="swatches">${_e.map(c=>`<button type="button" class="sw ${e.color===c?"on":""}" style="--c:${c}" data-c="${c}"></button>`).join("")}<input type="color" data-w="color" value="${e.color}"></div></label>
+        ${l("footer",a("receipt_footer"))}</div><div><small class="muted">${a("preview")}</small><div class="wz-preview" id="wzp" style="--copper:${e.color}"><div class="wzp-top">${e.logo?`<img src="${p(e.logo)}">`:'<span class="wzp-k">K</span>'}<b>${p(e.company||"KayaPC")}</b></div><div class="wzp-btn">⌁ ${a("nav_pos")}</div><div class="wzp-kpi"><small>${a("today_sales")}</small><b>1,250,000 ${e.base}</b></div><div class="rcpt wzp-r"><div class="r-c">${e.logo?`<img class="r-logo" src="${p(e.logo)}">`:""}<b>${p(e.company||"")}</b><small dir="ltr">${p(e.phone)}</small></div><div class="r-tot"><div class="r-g"><span>${a("total")}</span><b>25,000</b></div></div><div class="r-c"><small>${p(e.footer)}</small></div></div></div></div></div>`;case 3:return`<p class="muted">${a("choose_industries")}</p><div class="ind-grid">${Object.entries(C).map(([c,$])=>`<button type="button" class="ind-pick ${e.inds.has(c)?"on":""}" data-k="${c}"><span>${$.icon}</span>${p(O(c))}</button>`).join("")}</div><div class="row gap"><button type="button" class="btn ghost sm" id="w-all">✓ ${a("all")}</button><button type="button" class="btn ghost sm" id="w-none">✕</button></div>`;case 4:return`<div class="grid-form">${l("name",a("your_name"),"required autofocus")}${l("username",a("username"),'dir="ltr" autocomplete="username" required minlength="3"')}<label class="fld"><span>${a("password")} (8+)</span><input data-w="password" type="password" value="${p(e.password)}" dir="ltr" autocomplete="new-password"></label><label class="fld"><span>${a("password")} ✓</span><input data-w="password2" type="password" value="${p(e.password2)}" dir="ltr" autocomplete="new-password"></label></div><div class="pw-meter"><i style="width:${Math.min(100,e.password.length*8)}%;background:${e.password.length>=12?"var(--good)":e.password.length>=8?"var(--warn)":"var(--bad)"}"></i></div>
+        <label class="fld check"><input type="checkbox" data-w="demo" ${e.demo?"checked":""}><span>${a("with_demo")}</span></label>`;case 5:return`<div class="wz-sum">${e.logo?`<img src="${p(e.logo)}">`:""}<dl><dt>${a("company_name")}</dt><dd>${p(e.company)}</dd><dt>${a("phone")}</dt><dd dir="ltr">${p(e.phone||"—")}</dd><dt>${a("base_currency")}</dt><dd>${e.base}</dd><dt>${a("industries")}</dt><dd>${[...e.inds].map(c=>C[c].icon+" "+p(O(c))).join(" · ")}</dd><dt>${a("username")}</dt><dd dir="ltr">${p(e.username)}</dd><dt>${a("with_demo")}</dt><dd>${e.demo?"✓":"✕"}</dd></dl></div>`}},o=()=>{if(e.step===0&&!/^KAYA-/i.test(e.key.trim()))return a("err_setup_key_invalid");if(e.step===1&&!e.company.trim())return a("company_name")+" *";if(e.step===3&&!e.inds.size)return a("choose_industries");if(e.step===4){if(!e.name.trim()||e.username.trim().length<3)return a("username")+" *";if(e.password.length<8)return a("password")+" (8+)";if(e.password!==e.password2)return a("wz_pw_match")}return""},m=()=>{const c=d("#wzp",s);if(!c)return;const $=document.createElement("div");$.innerHTML=u();const v=$.querySelector("#wzp");v&&c.replaceWith(v),y(".sw",s).forEach(W=>W.classList.toggle("on",W.dataset.c===e.color));const w=d("[data-w=color]",s);w&&w.value!==e.color&&(w.value=e.color)},g=()=>{s.innerHTML=`<div class="install">${Z()}<div class="card pad wz"><div class="row between wrap gap">${M()}<span class="chip info">v${p(t.version||"")}</span></div><h2>${a("install_t")}</h2><p class="muted">${a("install_d")}</p>
+      <ol class="wz-steps">${i.map(([c,$],v)=>`<li class="${v===e.step?"on":v<e.step?"done":""}"><span>${v<e.step?"✓":c}</span><small>${a($)}</small></li>`).join("")}</ol>
+      <form id="wz" autocomplete="off"><div class="wz-body">${u()}</div><p class="err" id="werr"></p>
+      <div class="row between"><button type="button" class="btn ghost" id="wb" ${e.step===(r?0:1)?"disabled":""}>‹ ${a("back")}</button><button class="btn primary lg" id="wn">${e.step===5?"🚀 "+a("start"):a("next")+" ›"}</button></div></form></div></div>`,G(s,g),R(s),y("[data-w]",s).forEach(c=>c.addEventListener(c.type==="checkbox"?"change":"input",()=>{if(e[c.dataset.w]=c.type==="checkbox"?c.checked:c.value,c.dataset.w==="password"){const $=d(".pw-meter i",s);$&&($.style.width=Math.min(100,e.password.length*8)+"%",$.style.background=e.password.length>=12?"var(--good)":e.password.length>=8?"var(--warn)":"var(--bad)")}e.step===2&&m(),d("#werr").textContent=""})),y(".sw",s).forEach(c=>c.onclick=()=>{e.color=c.dataset.c,m()}),y(".ind-pick",s).forEach(c=>c.onclick=()=>{e.inds.has(c.dataset.k)?e.inds.delete(c.dataset.k):e.inds.add(c.dataset.k),c.classList.toggle("on")}),d("#w-all")&&(d("#w-all").onclick=()=>{Object.keys(C).forEach(c=>e.inds.add(c)),g()}),d("#w-none")&&(d("#w-none").onclick=()=>{e.inds.clear(),g()}),d("#w-logo")&&(d("#w-logo").onchange=async c=>{const $=c.target.files[0];if($)try{e.logo=await Se($,360),g()}catch{z(a("error"),"bad")}}),d("#w-nologo")&&(d("#w-nologo").onclick=()=>{e.logo="",g()}),d("#wb").onclick=()=>{e.step--,g()},d("#wz").onsubmit=async c=>{c.preventDefault();const $=o();if($){d("#werr").textContent=$;return}if(e.step<5){e.step++,g();return}const v=d("#wn");v.disabled=!0,v.textContent=a("loading");try{const w=await h("install",{setup_key:e.key.trim(),company:e.company.trim(),phone:e.phone,city:e.city,address:e.address,base_currency:e.base,logo:e.logo,brand_color:e.color,receipt_footer:e.footer,receipt_header:"",name:e.name.trim(),username:e.username.trim(),password:e.password,demo:e.demo,industries:[...e.inds],lang:n.lang});n.token=w.token,localStorage.setItem("kaya_token",w.token),sessionStorage.removeItem("kaya_pass_ended"),localStorage.removeItem("kaya_gs_hide"),location.hash="#/dash",_()}catch(w){w.code==="setup_key_invalid"&&(e.step=0),g(),d("#werr").textContent=k(w)}},f!==e.step&&(f=e.step,setTimeout(()=>{var c;return(c=d("[autofocus]",s))==null?void 0:c.focus()},30))};let f=-1;g()}function X(){var u;const t=n.boot,s=t.companies.find(o=>o.id===t.company),e=t.settings.logo,i=t.settings.company_display||(s==null?void 0:s.name)||"Kaya",r=t.user.is_pass?"🎟 "+a("passes"):t.perms.includes("*")?a("owner"):a("user");d("#app").innerHTML=`<div class="shell">
     <aside class="side" id="side">
-      <div class="side-brand"><span class="logo">${L ? `<img src="${esc(L)}" alt="">` : 'K'}</span><span class="grow" style="min-width:0"><b>${esc(shop)}</b><small>Kaya POS & ERP 21 · ${t('tagline_short')}</small></span><button class="icon-btn only-m" id="side-x" style="color:inherit">${ic('x')}</button></div>
-      <div class="acct"><span class="av">${esc(Array.from(b.user.name || '?')[0])}</span><span style="min-width:0"><b>${esc(b.user.name)}</b><small>${esc(role)}</small></span><span class="dot ${S.online ? '' : 'off'}" id="acct-dot"></span></div>
-      ${b.companies.length > 1 && !b.pass ? `<select id="co-sw" class="co-sw">${b.companies.map(c => `<option value="${c.id}" ${c.id === b.company ? 'selected' : ''}>${esc(c.name)}${c.is_demo ? ' · DEMO' : ''}</option>`).join('')}</select>` : ''}
+      <div class="side-brand"><span class="logo">${e?`<img src="${p(e)}" alt="">`:"K"}</span><span class="grow" style="min-width:0"><b>${p(i)}</b><small>Kaya POS & ERP 21 · ${a("tagline_short")}</small></span><button class="icon-btn only-m" id="side-x" style="color:inherit">${b("x")}</button></div>
+      <div class="acct"><span class="av">${p(Array.from(t.user.name||"?")[0])}</span><span style="min-width:0"><b>${p(t.user.name)}</b><small>${p(r)}</small></span><span class="dot ${n.online?"":"off"}" id="acct-dot"></span></div>
+      ${t.companies.length>1&&!t.pass?`<select id="co-sw" class="co-sw">${t.companies.map(o=>`<option value="${o.id}" ${o.id===t.company?"selected":""}>${p(o.name)}${o.is_demo?" · DEMO":""}</option>`).join("")}</select>`:""}
       <nav id="nav"></nav>
       <div class="side-foot">
-        ${can('admin.settings') ? `<a href="#/admin/settings"><span class="ni">${ic('settings')}</span>${t('settings')}</a>` : ''}
-        <button id="appear"><span class="ni">${ic('palette')}</span>${t('appearance')} · ${esc(LANGS.find(l => l.code === S.lang)?.name || '')}</button>
-        <button id="out" class="out"><span class="ni">${ic('log-out')}</span>${t('logout')}</button>
-        <small>${t('version')} ${esc(b.version)} · KayaPC</small>
+        ${L("admin.settings")?`<a href="#/admin/settings"><span class="ni">${b("settings")}</span>${a("settings")}</a>`:""}
+        <button id="appear"><span class="ni">${b("palette")}</span>${a("appearance")} · ${p(((u=E.find(o=>o.code===n.lang))==null?void 0:u.name)||"")}</button>
+        <button id="out" class="out"><span class="ni">${b("log-out")}</span>${a("logout")}</button>
+        <small>${a("version")} ${p(t.version)} · KayaPC</small>
       </div></aside>
     <div class="main"><header class="top">
-      <button class="icon-btn only-m" id="menu">${ic('menu')}</button>
+      <button class="icon-btn only-m" id="menu">${b("menu")}</button>
       <span class="top-title" id="top-title"></span>
-      <button class="cmd" id="cmd">${ic('search')} <span>${t('command')}</span></button><div class="grow hide-s"></div>
+      <button class="cmd" id="cmd">${b("search")} <span>${a("command")}</span></button><div class="grow hide-s"></div>
       <span id="net" class="net"></span>
-      <button class="icon-btn bell" id="bell" title="${t('notifications')}">${ic('bell')}</button>
-      <button class="icon-btn" id="theme" title="${t('theme')}">${ic(S.theme === 'dark' ? 'sun' : 'moon')}</button>
-      <select id="lang-sw" class="mini hide-s">${LANGS.map(l => `<option value="${l.code}" ${S.lang === l.code ? 'selected' : ''}>${l.name}</option>`).join('')}</select>
-      <button class="user-btn hide-s" id="userbtn"><span class="avatar">${esc(Array.from(b.user.name || '?')[0])}</span><span>${esc(b.user.name)}</span></button>
-    </header>${b.pass ? `<div class="pass-banner" id="passbar">🎟 ${t('pass_banner')} <b id="pass-left">—</b> · <a href="https://wa.me/9647701232180" target="_blank" rel="noopener">KayaPC</a></div>` : ''}
+      <button class="icon-btn bell" id="bell" title="${a("notifications")}">${b("bell")}</button>
+      <button class="icon-btn" id="theme" title="${a("theme")}">${b(n.theme==="dark"?"sun":"moon")}</button>
+      <select id="lang-sw" class="mini hide-s">${E.map(o=>`<option value="${o.code}" ${n.lang===o.code?"selected":""}>${o.name}</option>`).join("")}</select>
+      <button class="user-btn hide-s" id="userbtn"><span class="avatar">${p(Array.from(t.user.name||"?")[0])}</span><span>${p(t.user.name)}</span></button>
+    </header>${t.pass?`<div class="pass-banner" id="passbar">🎟 ${a("pass_banner")} <b id="pass-left">—</b> · <a href="https://wa.me/9647701232180" target="_blank" rel="noopener">KayaPC</a></div>`:""}
     <main id="view" class="view"></main>
-    <nav class="bottom-nav only-m">${[['dash', 'layout-dashboard', 'nav_dashboard'], ['docs/sales', 'trending-up', 'nav_sales'], ['pos', 'scan-barcode', 'nav_pos'], ['products', 'package', 'products'], ['more', 'menu', 'more']].filter(([to]) => to !== 'pos' || can('pos.sell')).map(([to, i, k]) => `<a href="#/${to}" data-to="${to}" class="${to === 'pos' ? 'pos-tab' : ''}"><span>${ic(i)}</span><small>${t(k)}</small></a>`).join('')}</nav></div></div>`;
-  drawNav();
-  const close = () => { $('#side').classList.remove('open'); $('.side-backdrop')?.remove(); };
-  $('#menu').onclick = () => { $('#side').classList.add('open'); const bd = document.createElement('div'); bd.className = 'side-backdrop'; bd.onclick = close; document.body.appendChild(bd); };
-  $('#side-x').onclick = close; window.__closeSide = close;
-  $('#lang-sw').onchange = e => { setLang(e.target.value); shell(); route(); };
-  $('#theme').onclick = () => { setTheme(S.theme === 'dark' ? 'light' : 'dark'); applyBrand(S.boot.settings.brand_color); $('#theme').innerHTML = ic(S.theme === 'dark' ? 'sun' : 'moon'); };
-  $('#co-sw') && ($('#co-sw').onchange = async e => { await api('switch_company', { company: e.target.value }); S.cache = {}; location.hash = '#/dash'; start(); });
-  $('#userbtn').onclick = userMenu; $('#cmd').onclick = palette; $('#appear').onclick = () => { close(); appearance(); };
-  $('#out').onclick = async () => { try { await api('logout'); } catch {} S.token = ''; localStorage.removeItem('kaya_token'); location.hash = ''; start(); };
-  document.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); palette(); } };
-  renderNet(); bell();
-  if (b.pass) passTimer(); else idleLock();
-}
-function appearance() {
-  const li = LANGS.findIndex(l => l.code === S.lang);
-  const m = modal(t('appearance'), `<div class="stack">
-    <div class="mode-pick">${['light', 'dark'].map(x => `<button data-mode="${x}" class="${S.theme === x ? 'on' : ''}">${ic(x === 'light' ? 'sun' : 'moon')}${t(x === 'light' ? 'mode_light' : 'mode_dark')}</button>`).join('')}</div>
-    <div class="themes">${THEMES.map(th => `<button class="theme-pick ${S.ident === th.id && localStorage.getItem('kaya_ident') ? 'on' : ''}" data-id="${th.id}"><span class="sw4">${th.sw.map(c => `<i style="background:${c}"></i>`).join('')}</span><span>${esc(th.n[li] || th.n[3])}${S.ident === th.id ? ic('check') : ''}</span></button>`).join('')}</div>
-    ${S.boot.settings.brand_color ? `<button class="btn ghost sm" id="brandc">${ic('palette')} ${t('use_brand')}</button>` : ''}
-    <div class="lang-grid">${LANGS.map(l => `<button data-lang="${l.code}" class="${S.lang === l.code ? 'on' : ''}">${l.name}</button>`).join('')}</div></div>`, { wide: true });
-  m.$$('[data-mode]').forEach(x => x.onclick = () => { setTheme(x.dataset.mode); applyBrand(S.boot.settings.brand_color); m.close(); shell(); route(); appearance(); });
-  m.$$('.theme-pick').forEach(x => x.onclick = () => { setIdent(x.dataset.id); applyBrand(S.boot.settings.brand_color); m.close(); appearance(); });
-  m.$('#brandc') && (m.$('#brandc').onclick = () => { localStorage.removeItem('kaya_ident'); S.ident = 'kaya'; applyAppearance(); applyBrand(S.boot.settings.brand_color); m.close(); });
-  m.$$('[data-lang]').forEach(x => x.onclick = () => { setLang(x.dataset.lang); m.close(); shell(); route(); });
-}
-function drawNav() {
-  const cur = location.hash.slice(2).split('?')[0];
-  $('#nav').innerHTML = NAV().filter(n => canAny(...n.p)).map(n => {
-    const head = n.g ? `<div class="nav-grp-l">${t(n.g)}</div>` : '';
-    if (!n.kids) return head + `<a class="nav-i ${cur.startsWith(n.to) ? 'on' : ''} ${n.hot ? 'hot' : ''}" href="#/${n.to}"><span class="ni">${ic(n.i)}</span>${t(n.k)}</a>`;
-    const kids = n.kids.filter(k => !k[3] || can(k[3]));
-    if (!kids.length) return head;
-    const open = kids.some(k => cur === k[1] || cur.startsWith(k[1] + '/'));
-    return head + `<details class="nav-g" ${open ? 'open' : ''}><summary><span class="ni">${ic(n.i)}</span>${t(n.k)}</summary>${kids.map(([k, to, icn]) => `<a class="nav-s ${cur === to ? 'on' : ''}" href="#/${to}">${icn ? icn + ' ' : ''}${esc(t(k))}</a>`).join('')}</details>`;
-  }).join('');
-  $$('#nav a').forEach(a => a.addEventListener('click', () => window.__closeSide && window.__closeSide()));
-}
-function renderNet() { const d = $('#acct-dot'); d && d.classList.toggle('off', !S.online); const n = $('#net'); if (!n) return; const q = pos.queueSize(); n.className = 'net ' + (S.online ? (q ? 'warn' : 'good') : 'bad'); n.textContent = S.online ? (q ? '⟳ ' + q : '●') : '⚠ offline' + (q ? ' · ' + q : ''); n.title = q ? t('offline_q') : ''; }
-window.addEventListener('kaya:queue', renderNet);
-
-// ---------- idle auto-lock (cashier walks away → screen locks, data stays) ----------
-let idleT = 0, idleBound = false;
-function idleLock() {
-  const mins = +S.boot.settings.idle_lock_minutes || 0; clearTimeout(idleT);
-  if (sessionStorage.getItem('kaya_locked') === '1') return lockScreen();
-  if (!mins) return;
-  const arm = () => { clearTimeout(idleT); if (!document.getElementById('lock')) idleT = setTimeout(lockScreen, mins * 60000); };
-  if (!idleBound) { idleBound = true; ['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(ev => addEventListener(ev, () => { if (+S.boot?.settings?.idle_lock_minutes) arm(); }, { passive: true })); }
-  arm();
-}
-function lockScreen() {
-  if (document.getElementById('lock')) return;
-  sessionStorage.setItem('kaya_locked', '1');
-  const el = document.createElement('div'); el.id = 'lock'; el.className = 'lock-screen';
-  el.innerHTML = `<form class="card pad lock-card">${brand()}<span class="lock-av">${esc((S.boot.user.name || '?').slice(0, 1))}</span><h2>${esc(S.boot.user.name)}</h2><p class="muted">🔒 ${t('locked_d')}</p><input type="password" id="lk-pw" dir="ltr" autocomplete="current-password" placeholder="••••••••" autofocus><button class="btn primary block">${t('unlock')}</button><button type="button" class="btn ghost sm" id="lk-out">${t('logout')}</button></form>`;
-  document.body.appendChild(el); setTimeout(() => el.querySelector('#lk-pw').focus(), 50);
-  el.querySelector('form').onsubmit = async e => { e.preventDefault(); try { await api('verify_password', { password: el.querySelector('#lk-pw').value }); sessionStorage.removeItem('kaya_locked'); el.remove(); idleLock(); } catch (er) { el.querySelector('#lk-pw').value = ''; el.querySelector('.lock-card').classList.add('shake'); setTimeout(() => el.querySelector('.lock-card')?.classList.remove('shake'), 500); toast(errText ? errText(er) : t('error'), 'bad'); } };
-  el.querySelector('#lk-out').onclick = async () => { try { await api('logout'); } catch {} sessionStorage.removeItem('kaya_locked'); S.token = ''; localStorage.removeItem('kaya_token'); el.remove(); location.hash = ''; start(); };
-}
-
-function passTimer() {
-  const skew = Date.now() - Date.parse(S.boot.server_time.replace(' ', 'T') + 'Z');
-  const end = Date.parse(S.boot.pass.expires_at.replace(' ', 'T') + 'Z') + skew;
-  const tick = () => {
-    const ms = end - Date.now(); const el = $('#pass-left'); if (!el) return clearInterval(iv);
-    if (ms <= 0) { clearInterval(iv); window.dispatchEvent(new CustomEvent('kaya:logout', { detail: 'pass_ended' })); return; }
-    const h = Math.floor(ms / 36e5), m = Math.floor(ms % 36e5 / 6e4), s = Math.floor(ms % 6e4 / 1e3);
-    el.textContent = `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-    $('#passbar').classList.toggle('urgent', ms < 15 * 6e4);
-  };
-  const iv = setInterval(tick, 1000); tick();
-  setInterval(() => api('boot').catch(() => {}), 60000); // server confirms the pass is still valid (admin may end it)
-}
-
-function userMenu() {
-  const b = S.boot;
-  const m = modal(b.user.name, `<div class="stack">
-    <div class="muted">@${esc(b.user.username)} · ${esc(b.companies.find(c => c.id === b.company)?.name || '')}</div>
-    <label class="fld"><span>${t('language')}</span><select id="um-lang">${LANGS.map(l => `<option value="${l.code}" ${S.lang === l.code ? 'selected' : ''}>${l.name}</option>`).join('')}</select></label>
-    <label class="fld"><span>123 / ١٢٣</span><select id="um-dig"><option value="latn" ${S.digits === 'latn' ? 'selected' : ''}>1 2 3</option><option value="arab" ${S.digits === 'arab' ? 'selected' : ''}>١ ٢ ٣</option></select></label>
-    ${!b.pass ? `<button class="btn ghost" id="um-pw">${t('change_password')}</button>` : ''}
-    ${!b.pass ? `<button class="btn ghost" id="um-lock">${ic('lock')} ${t('lock_now')}</button>` : ''}
-    <button class="btn danger" id="um-out">${t('logout')}</button></div>`);
-  m.$('#um-lang').onchange = e => { setLang(e.target.value); m.close(); shell(); route(); };
-  m.$('#um-dig').onchange = e => { S.digits = e.target.value; localStorage.setItem('kaya_digits', S.digits); m.close(); route(); };
-  m.$('#um-lock') && (m.$('#um-lock').onclick = () => { m.close(); lockScreen(); });
-  m.$('#um-out').onclick = async () => { try { await api('logout'); } catch {} S.token = ''; localStorage.removeItem('kaya_token'); m.close(); location.hash = ''; start(); };
-  m.$('#um-pw') && (m.$('#um-pw').onclick = () => {
-    m.close(); const p = modal(t('change_password'), `<label class="fld"><span>${t('password')}</span><input type="password" id="o" dir="ltr"></label><label class="fld"><span>${t('new')}</span><input type="password" id="n" dir="ltr" minlength="8"></label>`, { foot: `<button class="btn primary" id="ok">${t('save')}</button>` });
-    p.$('#ok').onclick = async () => { try { await api('me_password', { old: p.$('#o').value, new: p.$('#n').value }); toast(t('saved'), 'good'); p.close(); } catch (e) { fail(e); } };
-  });
-}
-
-// ---------------- command palette ----------------
-async function palette() {
-  const entries = [];
-  NAV().filter(n => canAny(...n.p)).forEach(n => { if (n.to) entries.push({ l: t(n.k), to: n.to, i: n.i }); (n.kids || []).forEach(k => (!k[3] || can(k[3])) && entries.push({ l: t(k[0]), to: k[1], i: n.i, s: t(n.k) })); });
-  [['t_sale', 'doc/new/sale'], ['t_purchase', 'doc/new/purchase'], ['t_quote', 'doc/new/quote'], ['t_transfer', 'doc/new/transfer'], ['t_expense', 'cash?do=expense'], ['receive_payment', 'cash?do=payment_in']].forEach(([k, to]) => entries.push({ l: '+ ' + t(k), to, i: '＋' }));
-  const m = modal(t('command'), `<input id="pq" class="search big" placeholder="${esc(t('search'))}" autofocus><div id="pr" class="pal-list"></div>`, { cls: 'palette' });
-  let prods = [], custs = [];
-  try { if (can('inventory.view')) prods = await list('product'); if (can('customers.view')) custs = await list('customer'); } catch {}
-  const draw = () => {
-    const q = m.$('#pq').value.trim().toLowerCase();
-    let r = entries.filter(e => !q || (e.l + ' ' + (e.s || '')).toLowerCase().includes(q)).slice(0, 10);
-    if (q.length > 1) {
-      r = r.concat(prods.filter(p => (p.name + ' ' + (p.sku || '') + ' ' + (p.barcode || '')).toLowerCase().includes(q)).slice(0, 6).map(p => ({ l: p.name, s: money(p.price), to: 'product/' + p.id, i: '▦' })));
-      r = r.concat(custs.filter(c => (c.name + ' ' + (c.phone || '')).toLowerCase().includes(q)).slice(0, 5).map(c => ({ l: c.name, s: c.phone || '', to: 'party/' + c.id, i: '☺' })));
-      if (/^[a-z]{2,4}-?\d+/i.test(q)) r.unshift({ l: q.toUpperCase(), s: t('number'), to: 'docs/all?q=' + encodeURIComponent(q), i: '#' });
-    }
-    m.$('#pr').innerHTML = r.map((e, i) => `<a href="#/${e.to}" class="pal-i ${i ? '' : 'on'}"><span>${e.i || ''}</span><b>${esc(e.l)}</b><small>${esc(e.s || '')}</small></a>`).join('');
-    m.$$('.pal-i').forEach(a => a.onclick = () => m.close());
-  };
-  m.$('#pq').oninput = draw; m.$('#pq').onkeydown = e => { if (e.key === 'Enter') { const a = m.$('.pal-i'); if (a) { location.hash = a.getAttribute('href'); m.close(); } } };
-  draw();
-}
-
-// ---------------- router ----------------
-async function route() {
-  const h = location.hash.slice(2) || (can('dashboard.view') ? 'dash' : 'pos');
-  const [path, qs] = h.split('?'); const params = Object.fromEntries(new URLSearchParams(qs || ''));
-  const parts = path.split('/');
-  let fn = null, args = [];
-  for (let n = parts.length; n > 0; n--) { const key = parts.slice(0, n).join('/'); if (ROUTES[key]) { fn = ROUTES[key]; args = parts.slice(n); break; } }
-  if (path === 'more') { $('#menu')?.click(); history.replaceState(null, '', location.pathname + '#/dash'); return; }
-  const view = $('#view'); if (!view) return;
-  document.body.classList.toggle('pos-mode', parts[0] === 'pos');
-  $$('.bottom-nav a').forEach(a => a.classList.toggle('on', path.startsWith(a.dataset.to)));
-  drawNav();
-  view.onclick = view.oninput = view.onchange = view.onkeydown = null; // handlers from the previous page must not leak
-  view.innerHTML = `<div class="loading">${t('loading')}</div>`;
-  if (!fn) { view.innerHTML = `<div class="card pad">404 — ${esc(path)}</div>`; return; }
-  try { await fn(view, args, params); } catch (e) { console.error(e); view.innerHTML = `<div class="card pad err-box"><b>${t('error')}</b><p>${esc(errText(e))}</p></div>`; }
-  view.scrollTop = 0; window.scrollTo(0, 0);
-  const h1 = $('#view h1'); const tt = $('#top-title'); if (tt) tt.textContent = h1 ? h1.textContent.trim() : '';
-}
-export { route };
+    <nav class="bottom-nav only-m">${[["dash","layout-dashboard","nav_dashboard"],["docs/sales","trending-up","nav_sales"],["pos","scan-barcode","nav_pos"],["products","package","products"],["more","menu","more"]].filter(([o])=>o!=="pos"||L("pos.sell")).map(([o,m,g])=>`<a href="#/${o}" data-to="${o}" class="${o==="pos"?"pos-tab":""}"><span>${b(m)}</span><small>${a(g)}</small></a>`).join("")}</nav></div></div>`,ae();const l=()=>{var o;d("#side").classList.remove("open"),(o=d(".side-backdrop"))==null||o.remove()};d("#menu").onclick=()=>{d("#side").classList.add("open");const o=document.createElement("div");o.className="side-backdrop",o.onclick=l,document.body.appendChild(o)},d("#side-x").onclick=l,window.__closeSide=l,d("#lang-sw").onchange=o=>{q(o.target.value),X(),S()},d("#theme").onclick=()=>{H(n.theme==="dark"?"light":"dark"),T(n.boot.settings.brand_color),d("#theme").innerHTML=b(n.theme==="dark"?"sun":"moon")},d("#co-sw")&&(d("#co-sw").onchange=async o=>{await h("switch_company",{company:o.target.value}),n.cache={},location.hash="#/dash",_()}),d("#userbtn").onclick=Ie,d("#cmd").onclick=ne,d("#appear").onclick=()=>{l(),A()},d("#out").onclick=async()=>{try{await h("logout")}catch{}n.token="",localStorage.removeItem("kaya_token"),location.hash="",_()},document.onkeydown=o=>{(o.ctrlKey||o.metaKey)&&o.key.toLowerCase()==="k"&&(o.preventDefault(),ne())},x(),ke(),t.pass?Ee():oe()}function A(){const t=E.findIndex(e=>e.code===n.lang),s=I(a("appearance"),`<div class="stack">
+    <div class="mode-pick">${["light","dark"].map(e=>`<button data-mode="${e}" class="${n.theme===e?"on":""}">${b(e==="light"?"sun":"moon")}${a(e==="light"?"mode_light":"mode_dark")}</button>`).join("")}</div>
+    <div class="themes">${le.map(e=>`<button class="theme-pick ${n.ident===e.id&&localStorage.getItem("kaya_ident")?"on":""}" data-id="${e.id}"><span class="sw4">${e.sw.map(i=>`<i style="background:${i}"></i>`).join("")}</span><span>${p(e.n[t]||e.n[3])}${n.ident===e.id?b("check"):""}</span></button>`).join("")}</div>
+    ${n.boot.settings.brand_color?`<button class="btn ghost sm" id="brandc">${b("palette")} ${a("use_brand")}</button>`:""}
+    <div class="lang-grid">${E.map(e=>`<button data-lang="${e.code}" class="${n.lang===e.code?"on":""}">${e.name}</button>`).join("")}</div></div>`,{wide:!0});s.$$("[data-mode]").forEach(e=>e.onclick=()=>{H(e.dataset.mode),T(n.boot.settings.brand_color),s.close(),X(),S(),A()}),s.$$(".theme-pick").forEach(e=>e.onclick=()=>{re(e.dataset.id),T(n.boot.settings.brand_color),s.close(),A()}),s.$("#brandc")&&(s.$("#brandc").onclick=()=>{localStorage.removeItem("kaya_ident"),n.ident="kaya",ce(),T(n.boot.settings.brand_color),s.close()}),s.$$("[data-lang]").forEach(e=>e.onclick=()=>{q(e.dataset.lang),s.close(),X(),S()})}function ae(){const t=location.hash.slice(2).split("?")[0];d("#nav").innerHTML=Y().filter(s=>Q(...s.p)).map(s=>{const e=s.g?`<div class="nav-grp-l">${a(s.g)}</div>`:"";if(!s.kids)return e+`<a class="nav-i ${t.startsWith(s.to)?"on":""} ${s.hot?"hot":""}" href="#/${s.to}"><span class="ni">${b(s.i)}</span>${a(s.k)}</a>`;const i=s.kids.filter(l=>!l[3]||L(l[3]));if(!i.length)return e;const r=i.some(l=>t===l[1]||t.startsWith(l[1]+"/"));return e+`<details class="nav-g" ${r?"open":""}><summary><span class="ni">${b(s.i)}</span>${a(s.k)}</summary>${i.map(([l,u,o])=>`<a class="nav-s ${t===u?"on":""}" href="#/${u}">${o?o+" ":""}${p(a(l))}</a>`).join("")}</details>`}).join(""),y("#nav a").forEach(s=>s.addEventListener("click",()=>window.__closeSide&&window.__closeSide()))}function x(){const t=d("#acct-dot");t&&t.classList.toggle("off",!n.online);const s=d("#net");if(!s)return;const e=j.queueSize(),i=B().length;s.className="net "+(n.online?i?"bad":e?"warn":"good":"bad"),s.innerHTML=n.online?i?`⚠ ${i}`:e?`⟳ ${e}`:"●":`${b("cloud-off")}<span>${a("offline")}${e?" · "+e:""}</span>`,s.title=a("sync_centre"),s.onclick=se,document.documentElement.classList.toggle("is-offline",!n.online)}function se(){const t=JSON.parse(localStorage.getItem("kaya_queue")||"[]"),s=B(),e=(r,l)=>`<div class="sync-row ${l?"bad":""}"><div class="grow" style="min-width:0"><b>${p(a("t_"+r.type)!=="t_"+r.type?a("t_"+r.type):r.type)}</b> <small class="muted" dir="ltr">${p((r.client_uuid||"").slice(0,8))} · ${p((r._queued_at||"").replace("T"," ").slice(0,16))}</small>${l?`<small class="bad-t">${p(k({code:r._error}))}</small>`:""}</div><b>${ue((r.lines||[]).reduce((u,o)=>u+(+o.qty||0)*(+o.price||0),0)||r.amount||0)}</b>${l?`<button class="btn ghost sm" data-retry="${r.client_uuid}">⟳</button><button class="icon-btn sm" data-drop="${r.client_uuid}">✕</button>`:""}</div>`,i=I(a("sync_centre"),`<div class="sync-head"><span class="chip ${n.online?"good":"bad"}">${n.online?a("online"):a("offline")}</span>${n.stale?`<small class="muted">${a("cached_data")}: ${new Date(n.stale).toLocaleString()}</small>`:""}</div>
+    <h4>${a("pending")} (${t.length})</h4><div class="stack">${t.map(r=>e(r)).join("")||`<p class="muted">✓ ${a("all_synced")}</p>`}</div>
+    ${s.length?`<h4 class="bad-t">${a("sync_failed")} (${s.length})</h4><div class="stack">${s.map(r=>e(r,!0)).join("")}</div>`:""}`,{foot:`${s.length?`<button class="btn ghost" id="ra">⟳ ${a("retry_all")}</button>`:""}<button class="btn primary" id="sn" ${t.length?"":"disabled"}>${b("refresh-cw")} ${a("sync_now")}</button>`});i.el.onclick=r=>{const l=r.target.closest("[data-retry]"),u=r.target.closest("[data-drop]");l&&(F(l.dataset.retry),i.close()),u&&(me(u.dataset.drop),i.close(),se())},i.$("#ra")&&(i.$("#ra").onclick=()=>{F(),i.close()}),i.$("#sn").onclick=async()=>{await K(!0),i.close()}}window.addEventListener("kaya:queue",x),window.addEventListener("kaya:net",()=>{x(),n.online&&K()}),document.addEventListener("visibilitychange",()=>{!document.hidden&&n.token&&K(!0)}),(ie=(P=navigator.serviceWorker)==null?void 0:P.addEventListener)==null||ie.call(P,"message",t=>{t.data==="kaya-sync"&&K(!0)});let D=0,te=!1;function oe(){const t=+n.boot.settings.idle_lock_minutes||0;if(clearTimeout(D),sessionStorage.getItem("kaya_locked")==="1")return N();if(!t)return;const s=()=>{clearTimeout(D),document.getElementById("lock")||(D=setTimeout(N,t*6e4))};te||(te=!0,["pointerdown","keydown","touchstart","wheel"].forEach(e=>addEventListener(e,()=>{var i,r;+((r=(i=n.boot)==null?void 0:i.settings)==null?void 0:r.idle_lock_minutes)&&s()},{passive:!0}))),s()}function N(){if(document.getElementById("lock"))return;sessionStorage.setItem("kaya_locked","1");const t=document.createElement("div");t.id="lock",t.className="lock-screen",t.innerHTML=`<form class="card pad lock-card">${M()}<span class="lock-av">${p((n.boot.user.name||"?").slice(0,1))}</span><h2>${p(n.boot.user.name)}</h2><p class="muted">🔒 ${a("locked_d")}</p><input type="password" id="lk-pw" dir="ltr" autocomplete="current-password" placeholder="••••••••" autofocus><button class="btn primary block">${a("unlock")}</button><button type="button" class="btn ghost sm" id="lk-out">${a("logout")}</button></form>`,document.body.appendChild(t),setTimeout(()=>t.querySelector("#lk-pw").focus(),50),t.querySelector("form").onsubmit=async s=>{s.preventDefault();try{await h("verify_password",{password:t.querySelector("#lk-pw").value}),sessionStorage.removeItem("kaya_locked"),t.remove(),oe()}catch(e){t.querySelector("#lk-pw").value="",t.querySelector(".lock-card").classList.add("shake"),setTimeout(()=>{var i;return(i=t.querySelector(".lock-card"))==null?void 0:i.classList.remove("shake")},500),z(k?k(e):a("error"),"bad")}},t.querySelector("#lk-out").onclick=async()=>{try{await h("logout")}catch{}sessionStorage.removeItem("kaya_locked"),n.token="",localStorage.removeItem("kaya_token"),t.remove(),location.hash="",_()}}function Ee(){const t=Date.now()-Date.parse(n.boot.server_time.replace(" ","T")+"Z"),s=Date.parse(n.boot.pass.expires_at.replace(" ","T")+"Z")+t,e=()=>{const r=s-Date.now(),l=d("#pass-left");if(!l)return clearInterval(i);if(r<=0){clearInterval(i),window.dispatchEvent(new CustomEvent("kaya:logout",{detail:"pass_ended"}));return}const u=Math.floor(r/36e5),o=Math.floor(r%36e5/6e4),m=Math.floor(r%6e4/1e3);l.textContent=`${u}:${String(o).padStart(2,"0")}:${String(m).padStart(2,"0")}`,d("#passbar").classList.toggle("urgent",r<15*6e4)},i=setInterval(e,1e3);e(),setInterval(()=>h("boot").catch(()=>{}),6e4)}function Ie(){var e;const t=n.boot,s=I(t.user.name,`<div class="stack">
+    <div class="muted">@${p(t.user.username)} · ${p(((e=t.companies.find(i=>i.id===t.company))==null?void 0:e.name)||"")}</div>
+    <label class="fld"><span>${a("language")}</span><select id="um-lang">${E.map(i=>`<option value="${i.code}" ${n.lang===i.code?"selected":""}>${i.name}</option>`).join("")}</select></label>
+    <label class="fld"><span>123 / ١٢٣</span><select id="um-dig"><option value="latn" ${n.digits==="latn"?"selected":""}>1 2 3</option><option value="arab" ${n.digits==="arab"?"selected":""}>١ ٢ ٣</option></select></label>
+    ${t.pass?"":`<button class="btn ghost" id="um-pw">${a("change_password")}</button>`}
+    ${t.pass?"":`<button class="btn ghost" id="um-lock">${b("lock")} ${a("lock_now")}</button>`}
+    <button class="btn ghost" id="um-about">ⓘ ${a("about")}</button>
+    <button class="btn danger" id="um-out">${a("logout")}</button></div>`);s.$("#um-lang").onchange=i=>{q(i.target.value),s.close(),X(),S()},s.$("#um-dig").onchange=i=>{n.digits=i.target.value,localStorage.setItem("kaya_digits",n.digits),s.close(),S()},s.$("#um-lock")&&(s.$("#um-lock").onclick=()=>{s.close(),N()}),s.$("#um-about").onclick=()=>{s.close(),I(a("about"),`<div class="about">${M()}<p><b>Kaya POS & ERP 21 AIO</b> · v${p(n.boot.version||"")}</p><p>© 2024-2026 <b>KayaPC Team</b><br>Ibrahim Qandily<br><a href="https://www.kayapc.org" target="_blank" rel="noopener">www.kayapc.org</a></p><p class="muted sm">${a("rights")}. ${a("license_note")}</p></div>`)},s.$("#um-out").onclick=async()=>{try{await h("logout")}catch{}n.token="",localStorage.removeItem("kaya_token"),s.close(),location.hash="",_()},s.$("#um-pw")&&(s.$("#um-pw").onclick=()=>{s.close();const i=I(a("change_password"),`<label class="fld"><span>${a("password")}</span><input type="password" id="o" dir="ltr"></label><label class="fld"><span>${a("new")}</span><input type="password" id="n" dir="ltr" minlength="8"></label>`,{foot:`<button class="btn primary" id="ok">${a("save")}</button>`});i.$("#ok").onclick=async()=>{try{await h("me_password",{old:i.$("#o").value,new:i.$("#n").value}),z(a("saved"),"good"),i.close()}catch(r){de(r)}}})}async function ne(){const t=[];Y().filter(l=>Q(...l.p)).forEach(l=>{l.to&&t.push({l:a(l.k),to:l.to,i:l.i}),(l.kids||[]).forEach(u=>(!u[3]||L(u[3]))&&t.push({l:a(u[0]),to:u[1],i:l.i,s:a(l.k)}))}),[["t_sale","doc/new/sale"],["t_purchase","doc/new/purchase"],["t_quote","doc/new/quote"],["t_transfer","doc/new/transfer"],["t_expense","cash?do=expense"],["receive_payment","cash?do=payment_in"]].forEach(([l,u])=>t.push({l:"+ "+a(l),to:u,i:"＋"}));const s=I(a("command"),`<input id="pq" class="search big" placeholder="${p(a("search"))}" autofocus><div id="pr" class="pal-list"></div>`,{cls:"palette"});let e=[],i=[];try{L("inventory.view")&&(e=await U("product")),L("customers.view")&&(i=await U("customer"))}catch{}const r=()=>{const l=s.$("#pq").value.trim().toLowerCase();let u=t.filter(o=>!l||(o.l+" "+(o.s||"")).toLowerCase().includes(l)).slice(0,10);l.length>1&&(u=u.concat(e.filter(o=>(o.name+" "+(o.sku||"")+" "+(o.barcode||"")).toLowerCase().includes(l)).slice(0,6).map(o=>({l:o.name,s:pe(o.price),to:"product/"+o.id,i:"▦"}))),u=u.concat(i.filter(o=>(o.name+" "+(o.phone||"")).toLowerCase().includes(l)).slice(0,5).map(o=>({l:o.name,s:o.phone||"",to:"party/"+o.id,i:"☺"}))),/^[a-z]{2,4}-?\d+/i.test(l)&&u.unshift({l:l.toUpperCase(),s:a("number"),to:"docs/all?q="+encodeURIComponent(l),i:"#"})),s.$("#pr").innerHTML=u.map((o,m)=>`<a href="#/${o.to}" class="pal-i ${m?"":"on"}"><span>${o.i||""}</span><b>${p(o.l)}</b><small>${p(o.s||"")}</small></a>`).join(""),s.$$(".pal-i").forEach(o=>o.onclick=()=>s.close())};s.$("#pq").oninput=r,s.$("#pq").onkeydown=l=>{if(l.key==="Enter"){const u=s.$(".pal-i");u&&(location.hash=u.getAttribute("href"),s.close())}},r()}async function S(){var f;const t=location.hash.slice(2)||(L("dashboard.view")?"dash":"pos"),[s,e]=t.split("?"),i=Object.fromEntries(new URLSearchParams(e||"")),r=s.split("/");let l=null,u=[];for(let c=r.length;c>0;c--){const $=r.slice(0,c).join("/");if(J[$]){l=J[$],u=r.slice(c);break}}if(s==="more"){(f=d("#menu"))==null||f.click(),history.replaceState(null,"",location.pathname+"#/dash");return}const o=d("#view");if(!o)return;if(document.body.classList.toggle("pos-mode",r[0]==="pos"),y(".bottom-nav a").forEach(c=>c.classList.toggle("on",s.startsWith(c.dataset.to))),ae(),o.onclick=o.oninput=o.onchange=o.onkeydown=null,o.innerHTML=`<div class="loading">${a("loading")}</div>`,!l){o.innerHTML=`<div class="card pad">404 — ${p(s)}</div>`;return}try{await l(o,u,i)}catch(c){console.error(c),o.innerHTML=`<div class="card pad err-box"><b>${a("error")}</b><p>${p(k(c))}</p></div>`}o.scrollTop=0,window.scrollTo(0,0);const m=d("#view h1"),g=d("#top-title");g&&(g.textContent=m?m.textContent.trim():"")}export{S as route};
