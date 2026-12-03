@@ -1,4 +1,4 @@
-# Kaya POS & ERP 21 AIO — v21.2.1
+# Kaya POS & ERP 21 AIO — v21.3.0
 
 All-in-one POS + ERP for 22 business types, on one connected database.
 Kurdish Sorani, Kurdish Badini, Arabic and English, with full RTL and LTR support. Built by KayaPC (kayapc.org).
@@ -111,6 +111,14 @@ Change them in **Admin → Roles** (permission matrix and max discount %).
 - Fonts (Vazirmatn, Plus Jakarta Sans) are self-hosted in `assets/fonts`, so the app makes no outside requests and works offline from the first visit.
 
 ## 8. Changelog
+**21.3.0 — Kaya family design**
+- **Same design system as Kaya Mobile (mobile.kayapc.org) and Kaya Exchange:** Zain font, KayaPC Red & Black identity, Lucide icons.
+- **Sidebar:** ink sidebar with glow, icon tiles, grouped navigation, account card with an online dot, and a footer with Settings / Appearance / Logout.
+- **Appearance:** 11 identities (KayaPC, Kaya Tech, Classic, Sapphire, Ocean, Emerald, Royal, Sahara, Violet, Midnight, Onyx), each with light and dark mode. The company brand colour still tints the theme.
+- **Phones:** compact top bar with the screen title, a bottom tab bar with a raised POS button, and a slide-in menu.
+- **Login:** dark tech-grid hero, glass card, icons inside fields, remember-username, Caps Lock warning, secure/online chips.
+- **Dashboard:** hero header with today, month and profit figures plus quick actions; KPI cards with icon tiles (large IQD amounts no longer clip).
+
 **21.2.1**
 - **Setup wizard:** typing (numbers included) no longer jumps the cursor back to the first field. The live preview and password meter now update without redrawing the form.
 - **Navigation:** click and typing handlers from one page no longer leak into the next (payroll, attendance and others).

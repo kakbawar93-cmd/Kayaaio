@@ -2,7 +2,7 @@
 import { LANGS, dict } from './i18n.js';
 
 export const S = {
-  token: localStorage.getItem('kaya_token') || '', lang: localStorage.getItem('kaya_lang') || 'ckb', theme: localStorage.getItem('kaya_theme') || 'light',
+  token: localStorage.getItem('kaya_token') || '', lang: localStorage.getItem('kaya_lang') || 'ckb', theme: (localStorage.getItem('kaya_theme') === 'dark' ? 'dark' : 'light'),
   digits: localStorage.getItem('kaya_digits') || 'latn', boot: null, cache: {}, online: navigator.onLine,
 };
 export const API = 'api/index.php';
@@ -16,7 +16,26 @@ export function setLang(code) {
   document.documentElement.lang = L.code === 'kmr' ? 'ku' : L.code; document.documentElement.dir = L.dir;
 }
 export const isRTL = () => document.documentElement.dir === 'rtl';
-export function setTheme(th) { S.theme = th; localStorage.setItem('kaya_theme', th); document.documentElement.dataset.theme = th; }
+export const THEMES = [
+  { id: 'kaya', n: ['KayaPC سوور و ڕەش', 'KayaPC سوور و ڕەش', 'KayaPC أحمر وأسود', 'KayaPC Red & Black'], sw: ['#0a0506', '#e11d2e', '#ff4655', '#f7f4f4'] },
+  { id: 'tech', n: ['کایا تەک', 'کایا تەک', 'كايا تك', 'Kaya Tech'], sw: ['#070d1d', '#2f6bff', '#8b5cf6', '#22d3ee'] },
+  { id: 'classic', n: ['کلاسیکی پیشەیی', 'کلاسیکی پیشەیی', 'كلاسيكي احترافي', 'Classic Professional'], sw: ['#10233f', '#1d4ed8', '#0ea5e9', '#f2f6fb'] },
+  { id: 'sapphire', n: ['یاقووت و زێڕ', 'یاقووت و زێڕ', 'الياقوت والذهب', 'Sapphire & Gold'], sw: ['#0b1a3a', '#1d3d8f', '#d4a338', '#f3f6fb'] },
+  { id: 'ocean', n: ['شینی دەریا', 'شینا دەریایێ', 'أزرق المحيط', 'Ocean Teal'], sw: ['#062a30', '#0f766e', '#0284c7', '#f1f8f9'] },
+  { id: 'emerald', n: ['زومرود', 'زومرود', 'الزمرد', 'Emerald'], sw: ['#0a291f', '#059669', '#0ea5e9', '#eff6f1'] },
+  { id: 'royal', n: ['شاهانە', 'شاهانە', 'ملكي', 'Royal Ruby'], sw: ['#2a0e14', '#9f1239', '#d9a441', '#fbf6f3'] },
+  { id: 'sahara', n: ['بیابان', 'بیابان', 'الصحراء', 'Sahara'], sw: ['#2b1a08', '#d97706', '#f2c14e', '#faf5ec'] },
+  { id: 'gradient', n: ['وەنەوشەیی', 'مۆری', 'بنفسجي متدرج', 'Violet Gradient'], sw: ['#1e1136', '#7c3aed', '#ec4899', '#f6f4fd'] },
+  { id: 'midnight', n: ['نیوەشەو', 'نیڤەشەڤ', 'منتصف الليل', 'Midnight'], sw: ['#060a14', '#0a0f1e', '#34d399', '#60a5fa'], dark: true },
+  { id: 'onyx', n: ['شووشەی ڕەش', 'شووشا ڕەش', 'زجاج أسود', 'Onyx Glass'], sw: ['#07070f', '#8b7cff', '#3b82f6', '#f472b6'], dark: true },
+];
+S.ident = localStorage.getItem('kaya_ident') || 'kaya';
+export function applyAppearance() {
+  const el = document.documentElement; const th = THEMES.find(x => x.id === S.ident) || THEMES[0];
+  el.dataset.theme = th.id; el.classList.toggle('dark', S.theme === 'dark' || !!th.dark);
+}
+export function setTheme(mode) { S.theme = mode === 'dark' ? 'dark' : 'light'; localStorage.setItem('kaya_theme', S.theme); applyAppearance(); }
+export function setIdent(id) { S.ident = id; localStorage.setItem('kaya_ident', id); applyAppearance(); }
 export { LANGS };
 
 // ---------- API ----------

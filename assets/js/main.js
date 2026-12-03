@@ -1,5 +1,6 @@
 // Kaya 21 — app shell, auth screens, router, navigation, command palette, offline sync
-import { eyeToggles } from './core.js';
+import { eyeToggles, THEMES, setIdent, applyAppearance } from './core.js';
+import { ic } from './icons.js';
 import { S, t, api, $, $$, esc, can, canAny, setLang, setTheme, LANGS, toast, fail, errText, modal, money, num, list, debounce, today } from './core.js';
 import { IND, indName } from './industry.js';
 import * as pos from './pos.js';
@@ -15,18 +16,18 @@ import { applyBrand, bell, SWATCHES, readImage } from './extras.js';
 const ROUTES = { ...dash.routes, ...pos.routes, ...docs.routes, ...masters.routes, ...finance.routes, ...industry.routes, ...admin.routes, ...extras.routes };
 
 const NAV = () => [
-  { k: 'nav_dashboard', i: '◈', to: 'dash', p: ['dashboard.view'] },
-  { k: 'nav_pos', i: '⌁', to: 'pos', p: ['pos.sell'], hot: true },
-  { k: 'calendar', i: '▦', to: 'calendar', p: ['dashboard.view', 'sales.view', 'industry.use'] },
-  { k: 'nav_sales', i: '↗', p: ['sales.view', 'pos.sell'], kids: [['invoices', 'docs/sales'], ['quotes', 'docs/quotes'], ['orders', 'docs/orders'], ['returns', 'docs/returns'], ['installments', 'e/installment'], ['giftcards', 'giftcards'], ['promotions', 'e/promotion'], ['shifts', 'shifts']] },
-  { k: 'nav_crm', i: '☺', p: ['customers.view'], kids: [['customers', 'parties/customer'], ['leads', 'kanban/lead'], ['tickets', 'e/ticket'], ['campaigns', 'campaigns']] },
-  { k: 'nav_purchases', i: '↙', p: ['purchases.view', 'suppliers.view'], kids: [['purchase_invoices', 'docs/purchases'], ['pos_orders', 'docs/po'], ['suppliers', 'parties/supplier']] },
-  { k: 'nav_inventory', i: '▦', p: ['inventory.view'], kids: [['products', 'products'], ['categories', 'e/category'], ['stock', 'stock'], ['batches', 'batches'], ['transfers', 'docs/transfers'], ['adjustments', 'count'], ['serial_lookup', 'serial'], ['labels', 'labels']] },
-  { k: 'nav_finance', i: '◎', p: ['cash.view', 'accounting.view'], kids: [['cash', 'cash'], ['fx', 'fx'], ['expenses', 'docs/money'], ['assets_t', 'assets'], ['coa', 'coa'], ['journal', 'journal'], ['ledger', 'ledger'], ['trial_balance', 'rep/trial_balance'], ['pl', 'rep/pl'], ['balance_sheet', 'rep/balance_sheet'], ['aging', 'aging'], ['integrity', 'integrity']] },
-  { k: 'nav_industries', i: '⬡', p: ['industry.use'], kids: (S.boot?.settings?.industries || []).filter(k => IND[k]).map(k => [indName(k), 'ind/' + k, IND[k].icon]).concat([['jobs', 'jobs'], ['kds', 'kds']]) },
-  { k: 'nav_hr', i: '♙', p: ['hr.view'], kids: [['employees', 'e/employee'], ['attendance', 'attendance'], ['leave', 'e/leave'], ['payroll', 'payroll']] },
-  { k: 'nav_reports', i: '▤', p: ['reports.view'], kids: [['sales_analytics', 'rep/sales'], ['stock', 'stock'], ['aging', 'aging'], ['pl', 'rep/pl'], ['shifts', 'shifts']] },
-  { k: 'nav_admin', i: '⚙', p: ['admin.users', 'admin.settings', 'admin.passes', 'admin.audit', 'admin.backup'], kids: [['passes', 'admin/passes', null, 'admin.passes'], ['users', 'admin/users', null, 'admin.users'], ['roles', 'admin/roles', null, 'admin.roles'], ['sessions', 'admin/sessions', null, 'admin.users'], ['audit', 'admin/audit', null, 'admin.audit'], ['settings', 'admin/settings', null, 'admin.settings'], ['companies', 'admin/companies', null, 'admin.settings'], ['backup', 'admin/backup', null, 'admin.backup']] },
+  { g: 'grp_ops', k: 'nav_dashboard', i: 'layout-dashboard', to: 'dash', p: ['dashboard.view'] },
+  { k: 'nav_pos', i: 'scan-barcode', to: 'pos', p: ['pos.sell'], hot: true },
+  { k: 'calendar', i: 'calendar-days', to: 'calendar', p: ['dashboard.view', 'sales.view', 'industry.use'] },
+  { g: 'grp_sales', k: 'nav_sales', i: 'trending-up', p: ['sales.view', 'pos.sell'], kids: [['invoices', 'docs/sales'], ['quotes', 'docs/quotes'], ['orders', 'docs/orders'], ['returns', 'docs/returns'], ['installments', 'e/installment'], ['giftcards', 'giftcards'], ['promotions', 'e/promotion'], ['shifts', 'shifts']] },
+  { k: 'nav_crm', i: 'users', p: ['customers.view'], kids: [['customers', 'parties/customer'], ['leads', 'kanban/lead'], ['tickets', 'e/ticket'], ['campaigns', 'campaigns']] },
+  { g: 'grp_stock', k: 'nav_purchases', i: 'truck', p: ['purchases.view', 'suppliers.view'], kids: [['purchase_invoices', 'docs/purchases'], ['pos_orders', 'docs/po'], ['suppliers', 'parties/supplier']] },
+  { k: 'nav_inventory', i: 'package', p: ['inventory.view'], kids: [['products', 'products'], ['categories', 'e/category'], ['stock', 'stock'], ['batches', 'batches'], ['transfers', 'docs/transfers'], ['adjustments', 'count'], ['serial_lookup', 'serial'], ['labels', 'labels']] },
+  { g: 'grp_finance', k: 'nav_finance', i: 'wallet', p: ['cash.view', 'accounting.view'], kids: [['cash', 'cash'], ['fx', 'fx'], ['expenses', 'docs/money'], ['assets_t', 'assets'], ['coa', 'coa'], ['journal', 'journal'], ['ledger', 'ledger'], ['trial_balance', 'rep/trial_balance'], ['pl', 'rep/pl'], ['balance_sheet', 'rep/balance_sheet'], ['aging', 'aging'], ['integrity', 'integrity']] },
+  { g: 'grp_business', k: 'nav_industries', i: 'store', p: ['industry.use'], kids: (S.boot?.settings?.industries || []).filter(k => IND[k]).map(k => [indName(k), 'ind/' + k, IND[k].icon]).concat([['jobs', 'jobs'], ['kds', 'kds']]) },
+  { k: 'nav_hr', i: 'id-card', p: ['hr.view'], kids: [['employees', 'e/employee'], ['attendance', 'attendance'], ['leave', 'e/leave'], ['payroll', 'payroll']] },
+  { g: 'grp_manage', k: 'nav_reports', i: 'chart-column', p: ['reports.view'], kids: [['sales_analytics', 'rep/sales'], ['stock', 'stock'], ['aging', 'aging'], ['pl', 'rep/pl'], ['shifts', 'shifts']] },
+  { k: 'nav_admin', i: 'settings', p: ['admin.users', 'admin.settings', 'admin.passes', 'admin.audit', 'admin.backup'], kids: [['passes', 'admin/passes', null, 'admin.passes'], ['users', 'admin/users', null, 'admin.users'], ['roles', 'admin/roles', null, 'admin.roles'], ['sessions', 'admin/sessions', null, 'admin.users'], ['audit', 'admin/audit', null, 'admin.audit'], ['settings', 'admin/settings', null, 'admin.settings'], ['companies', 'admin/companies', null, 'admin.settings'], ['backup', 'admin/backup', null, 'admin.backup']] },
 ];
 
 // ---------------- boot ----------------
@@ -60,21 +61,25 @@ async function start() {
 // ---------------- screens ----------------
 function langPicker() { return `<div class="lang-pick">${LANGS.map(l => `<button class="${S.lang === l.code ? 'on' : ''}" data-lang="${l.code}">${l.name}</button>`).join('')}</div>`; }
 function bindLang(root, redraw) { $$('[data-lang]', root).forEach(b => b.onclick = () => { setLang(b.dataset.lang); redraw(); }); }
-function brand() { const L = S.boot?.settings?.logo || S.status?.brand?.logo; const N = S.boot?.settings?.company_display || S.status?.brand?.name; if (L) return `<div class="brand-lockup custom"><img class="brand-logo" src="${esc(L)}" alt=""><span><b>${esc(N || 'Kaya')}</b><small>Kaya POS & ERP 21</small></span></div>`; return `<div class="brand-lockup"><span class="logo-k"><svg viewBox="0 0 40 40"><rect width="40" height="40" rx="10" fill="var(--ink)"/><path d="M12 9v22M12 21l11-12M15.5 18.5 25 31" stroke="var(--panel)" stroke-width="3.6" stroke-linecap="square" fill="none"/><rect x="24" y="6" width="7" height="7" fill="var(--copper)"/></svg></span><span><b>Kaya<span class="cu">PC</span></b><small>کایا پی سی</small></span></div>`; }
+function brand() { const L = S.boot?.settings?.logo || S.status?.brand?.logo; const N = S.boot?.settings?.company_display || S.status?.brand?.name; return `<div class="brand-lockup fam"><span class="logo">${L ? `<img src="${esc(L)}" alt="">` : 'K'}</span><span><b>${esc(N || 'KayaPC')}</b><small>Kaya POS & ERP 21</small></span></div>`; }
 
 function loginScreen(code = '') {
   const app = $('#app');
   const draw = () => {
-    app.innerHTML = `<div class="auth"><div class="auth-art"><div>${brand()}<h1>${t('app_name')}</h1><p>${t('tagline')}</p><ul class="auth-feats"><li>⌁ POS · ${t('nav_inventory')} · ${t('nav_finance')}</li><li>⬡ 22 ${t('industries')}</li><li>⇄ IQD · USD · EUR · TRY</li><li>⟲ Offline-ready</li></ul></div><small>${esc(S.status?.brand?.phone || '')} · Kaya POS & ERP 21 · kayapc.org</small></div>
-    <div class="auth-form">${langPicker()}<div class="card pad"><div class="seg" role="tablist"><button class="on" data-tab="pw">${t('login')}</button><button data-tab="code">${t('access_code')}</button></div>
-      <form id="f-pw"><label class="fld"><span>${t('username')}</span><input name="u" autocomplete="username" required dir="ltr"></label><label class="fld"><span>${t('password')}</span><input name="p" type="password" autocomplete="current-password" required dir="ltr"></label><button class="btn primary block">${t('login')}</button></form>
-      <form id="f-code" hidden><p class="muted">${t('have_code')}</p><label class="fld"><span>${t('access_code')}</span><input name="c" required dir="ltr" class="code-input" placeholder="XXXXX-XXXXX" value="${esc(code)}"></label><button class="btn primary block">${t('login')}</button></form>
-      <p class="err" id="lerr"></p></div><p class="muted sm center">${t('powered')} · v${'21.1'}</p></div></div>`;
+    const B = S.status?.brand || {};
+    app.innerHTML = `<div class="auth"><div class="auth-art"><div>${brand()}<h1>${t('login_h1')}<br><em>${t('login_h2')}</em></h1><p>${t('login_p')}</p>
+      <ul class="auth-feats"><li>${ic('scan-barcode')} ${t('login_f1')}</li><li>${ic('store')} ${t('login_f2')}</li><li>${ic('arrow-left-right')} ${t('login_f3')}</li><li>${ic('cloud-off')} ${t('login_f4')}</li></ul></div><small>${esc(B.phone || '')}${B.phone ? ' · ' : ''}Kaya POS & ERP 21 · kayapc.org</small></div>
+    <div class="auth-form">${langPicker()}<div class="card"><div><h2>${t('welcome')}</h2><p class="muted" style="margin:.2rem 0 0">${t('login_hint')}</p></div>
+      <div class="seg" role="tablist"><button class="on" data-tab="pw">${ic('user')} ${t('login')}</button><button data-tab="code">${ic('ticket')} ${t('access_code')}</button></div>
+      <form id="f-pw"><label class="fld"><span>${t('username')}</span><span class="fld-ic">${ic('user')}<input name="u" autocomplete="username" required dir="ltr" value="${esc(localStorage.getItem('kaya_last_user') || '')}"></span></label><label class="fld"><span>${t('password')}</span><span class="fld-ic">${ic('lock')}<input name="p" type="password" autocomplete="current-password" required dir="ltr"></span></label><small class="warn-t" id="caps" hidden>⇪ Caps Lock</small><label class="fld check"><input type="checkbox" name="rem" ${localStorage.getItem('kaya_last_user') ? 'checked' : ''}><span>${t('remember_user')}</span></label><button class="btn primary block lg">${ic('key-round')} ${t('login')}</button></form>
+      <form id="f-code" hidden><p class="muted">${t('have_code')}</p><label class="fld"><span>${t('access_code')}</span><input name="c" required dir="ltr" class="code-input" placeholder="XXXXX-XXXXX" value="${esc(code)}"></label><button class="btn primary block lg">${ic('ticket')} ${t('login')}</button></form>
+      <p class="err" id="lerr"></p><div class="auth-chips"><span>${ic('shield-check')} ${t('secure_conn')}</span><span>${ic(navigator.onLine ? 'wifi' : 'wifi-off')} ${navigator.onLine ? 'Online' : 'Offline'}</span></div></div><p class="muted sm center">${t('powered')} · v${esc(S.status?.version || '')}</p></div></div>`;
     bindLang(app, draw); eyeToggles(app);
     const tab = k => { $$('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === k)); $('#f-pw').hidden = k !== 'pw'; $('#f-code').hidden = k !== 'code'; };
     $$('[data-tab]').forEach(b => b.onclick = () => tab(b.dataset.tab));
     if (code) tab('code');
-    $('#f-pw').onsubmit = async e => { e.preventDefault(); const f = e.target; try { const r = await api('login', { username: f.u.value, password: f.p.value }); done(r); } catch (er) { $('#lerr').textContent = errText(er); } };
+    $('#f-pw [name=p]').addEventListener('keyup', e => { $('#caps').hidden = !(e.getModifierState && e.getModifierState('CapsLock')); });
+    $('#f-pw').onsubmit = async e => { e.preventDefault(); const f = e.target; f.rem.checked ? localStorage.setItem('kaya_last_user', f.u.value) : localStorage.removeItem('kaya_last_user'); try { const r = await api('login', { username: f.u.value, password: f.p.value }); done(r); } catch (er) { $('#lerr').textContent = errText(er); } };
     $('#f-code').onsubmit = async e => { e.preventDefault(); try { const r = await api('pass_login', { code: e.target.c.value }); done(r); } catch (er) { $('#lerr').textContent = errText(er); } };
   };
   const done = r => { S.token = r.token; localStorage.setItem('kaya_token', r.token); if (!location.hash || location.hash.startsWith('#/pass')) location.hash = '#/dash'; start(); };
@@ -150,42 +155,70 @@ function installScreen(st = {}) {
 // ---------------- shell ----------------
 function shell() {
   const b = S.boot; const co = b.companies.find(c => c.id === b.company);
+  const L = b.settings.logo; const shop = b.settings.company_display || co?.name || 'Kaya';
+  const role = b.user.is_pass ? '🎟 ' + t('passes') : (b.perms.includes('*') ? t('owner') : t('user'));
   $('#app').innerHTML = `<div class="shell">
-    <aside class="side" id="side"><div class="side-top">${brand()}<button class="icon-btn only-m" id="side-x">✕</button></div>
-      ${b.companies.length > 1 && !b.pass ? `<select id="co-sw" class="co-sw">${b.companies.map(c => `<option value="${c.id}" ${c.id === b.company ? 'selected' : ''}>${esc(c.name)}${c.is_demo ? ' · DEMO' : ''}</option>`).join('')}</select>` : `<div class="co-name">${esc(co?.name || '')}</div>`}
-      <nav id="nav"></nav><div class="side-foot muted sm">${t('version')} ${esc(b.version)} · ${t('powered')}</div></aside>
+    <aside class="side" id="side">
+      <div class="side-brand"><span class="logo">${L ? `<img src="${esc(L)}" alt="">` : 'K'}</span><span class="grow" style="min-width:0"><b>${esc(shop)}</b><small>Kaya POS & ERP 21 · ${t('tagline_short')}</small></span><button class="icon-btn only-m" id="side-x" style="color:inherit">${ic('x')}</button></div>
+      <div class="acct"><span class="av">${esc(Array.from(b.user.name || '?')[0])}</span><span style="min-width:0"><b>${esc(b.user.name)}</b><small>${esc(role)}</small></span><span class="dot ${S.online ? '' : 'off'}" id="acct-dot"></span></div>
+      ${b.companies.length > 1 && !b.pass ? `<select id="co-sw" class="co-sw">${b.companies.map(c => `<option value="${c.id}" ${c.id === b.company ? 'selected' : ''}>${esc(c.name)}${c.is_demo ? ' · DEMO' : ''}</option>`).join('')}</select>` : ''}
+      <nav id="nav"></nav>
+      <div class="side-foot">
+        ${can('admin.settings') ? `<a href="#/admin/settings"><span class="ni">${ic('settings')}</span>${t('settings')}</a>` : ''}
+        <button id="appear"><span class="ni">${ic('palette')}</span>${t('appearance')} · ${esc(LANGS.find(l => l.code === S.lang)?.name || '')}</button>
+        <button id="out" class="out"><span class="ni">${ic('log-out')}</span>${t('logout')}</button>
+        <small>${t('version')} ${esc(b.version)} · KayaPC</small>
+      </div></aside>
     <div class="main"><header class="top">
-      <button class="icon-btn only-m" id="menu">☰</button>
-      <button class="cmd" id="cmd">⌕ <span>${t('command')}</span></button><div class="grow"></div>
-      <span id="net" class="net"></span><button class="icon-btn bell" id="bell" title="${t('notifications')}">🔔</button>
-      <select id="lang-sw" class="mini">${LANGS.map(l => `<option value="${l.code}" ${S.lang === l.code ? 'selected' : ''}>${l.name}</option>`).join('')}</select>
-      <button class="icon-btn" id="theme" title="${t('theme')}">${S.theme === 'dark' ? '☀' : '☾'}</button>
-      <button class="user-btn" id="userbtn"><span class="avatar">${esc(Array.from(b.user.name || '?')[0])}</span><span class="hide-s">${esc(b.user.name)}</span></button>
+      <button class="icon-btn only-m" id="menu">${ic('menu')}</button>
+      <span class="top-title" id="top-title"></span>
+      <button class="cmd" id="cmd">${ic('search')} <span>${t('command')}</span></button><div class="grow hide-s"></div>
+      <span id="net" class="net"></span>
+      <button class="icon-btn bell" id="bell" title="${t('notifications')}">${ic('bell')}</button>
+      <button class="icon-btn" id="theme" title="${t('theme')}">${ic(S.theme === 'dark' ? 'sun' : 'moon')}</button>
+      <select id="lang-sw" class="mini hide-s">${LANGS.map(l => `<option value="${l.code}" ${S.lang === l.code ? 'selected' : ''}>${l.name}</option>`).join('')}</select>
+      <button class="user-btn hide-s" id="userbtn"><span class="avatar">${esc(Array.from(b.user.name || '?')[0])}</span><span>${esc(b.user.name)}</span></button>
     </header>${b.pass ? `<div class="pass-banner" id="passbar">🎟 ${t('pass_banner')} <b id="pass-left">—</b> · <a href="https://wa.me/9647701232180" target="_blank" rel="noopener">KayaPC</a></div>` : ''}
     <main id="view" class="view"></main>
-    <nav class="bottom-nav only-m">${[['dash', '◈', 'nav_dashboard'], ['pos', '⌁', 'nav_pos'], ['docs/sales', '↗', 'nav_sales'], ['products', '▦', 'products'], ['more', '☰', 'more']].map(([to, i, k]) => `<a href="#/${to}" data-to="${to}"><span>${i}</span><small>${t(k)}</small></a>`).join('')}</nav></div></div>`;
+    <nav class="bottom-nav only-m">${[['dash', 'layout-dashboard', 'nav_dashboard'], ['docs/sales', 'trending-up', 'nav_sales'], ['pos', 'scan-barcode', 'nav_pos'], ['products', 'package', 'products'], ['more', 'menu', 'more']].filter(([to]) => to !== 'pos' || can('pos.sell')).map(([to, i, k]) => `<a href="#/${to}" data-to="${to}" class="${to === 'pos' ? 'pos-tab' : ''}"><span>${ic(i)}</span><small>${t(k)}</small></a>`).join('')}</nav></div></div>`;
   drawNav();
-  $('#menu').onclick = () => $('#side').classList.add('open'); $('#side-x').onclick = () => $('#side').classList.remove('open');
+  const close = () => { $('#side').classList.remove('open'); $('.side-backdrop')?.remove(); };
+  $('#menu').onclick = () => { $('#side').classList.add('open'); const bd = document.createElement('div'); bd.className = 'side-backdrop'; bd.onclick = close; document.body.appendChild(bd); };
+  $('#side-x').onclick = close; window.__closeSide = close;
   $('#lang-sw').onchange = e => { setLang(e.target.value); shell(); route(); };
-  $('#theme').onclick = () => { setTheme(S.theme === 'dark' ? 'light' : 'dark'); applyBrand(S.boot.settings.brand_color); $('#theme').textContent = S.theme === 'dark' ? '☀' : '☾'; };
+  $('#theme').onclick = () => { setTheme(S.theme === 'dark' ? 'light' : 'dark'); applyBrand(S.boot.settings.brand_color); $('#theme').innerHTML = ic(S.theme === 'dark' ? 'sun' : 'moon'); };
   $('#co-sw') && ($('#co-sw').onchange = async e => { await api('switch_company', { company: e.target.value }); S.cache = {}; location.hash = '#/dash'; start(); });
-  $('#userbtn').onclick = userMenu; $('#cmd').onclick = palette;
+  $('#userbtn').onclick = userMenu; $('#cmd').onclick = palette; $('#appear').onclick = () => { close(); appearance(); };
+  $('#out').onclick = async () => { try { await api('logout'); } catch {} S.token = ''; localStorage.removeItem('kaya_token'); location.hash = ''; start(); };
   document.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); palette(); } };
   renderNet(); bell();
   if (b.pass) passTimer();
 }
-function drawNav() {
-  const cur = location.hash.slice(2);
-  $('#nav').innerHTML = NAV().filter(n => canAny(...n.p)).map(n => {
-    if (!n.kids) return `<a class="nav-i ${cur.startsWith(n.to) ? 'on' : ''} ${n.hot ? 'hot' : ''}" href="#/${n.to}"><span class="ni">${n.i}</span>${t(n.k)}</a>`;
-    const kids = n.kids.filter(k => !k[3] || can(k[3]));
-    if (!kids.length) return '';
-    const open = kids.some(k => cur.startsWith(k[1]));
-    return `<details class="nav-g" ${open ? 'open' : ''}><summary><span class="ni">${n.i}</span>${t(n.k)}</summary>${kids.map(([k, to, ic]) => `<a class="nav-s ${cur === to ? 'on' : ''}" href="#/${to}">${ic ? ic + ' ' : ''}${esc(t(k))}</a>`).join('')}</details>`;
-  }).join('');
-  $$('#nav a').forEach(a => a.addEventListener('click', () => $('#side').classList.remove('open')));
+function appearance() {
+  const li = LANGS.findIndex(l => l.code === S.lang);
+  const m = modal(t('appearance'), `<div class="stack">
+    <div class="mode-pick">${['light', 'dark'].map(x => `<button data-mode="${x}" class="${S.theme === x ? 'on' : ''}">${ic(x === 'light' ? 'sun' : 'moon')}${t(x === 'light' ? 'mode_light' : 'mode_dark')}</button>`).join('')}</div>
+    <div class="themes">${THEMES.map(th => `<button class="theme-pick ${S.ident === th.id && localStorage.getItem('kaya_ident') ? 'on' : ''}" data-id="${th.id}"><span class="sw4">${th.sw.map(c => `<i style="background:${c}"></i>`).join('')}</span><span>${esc(th.n[li] || th.n[3])}${S.ident === th.id ? ic('check') : ''}</span></button>`).join('')}</div>
+    ${S.boot.settings.brand_color ? `<button class="btn ghost sm" id="brandc">${ic('palette')} ${t('use_brand')}</button>` : ''}
+    <div class="lang-grid">${LANGS.map(l => `<button data-lang="${l.code}" class="${S.lang === l.code ? 'on' : ''}">${l.name}</button>`).join('')}</div></div>`, { wide: true });
+  m.$$('[data-mode]').forEach(x => x.onclick = () => { setTheme(x.dataset.mode); applyBrand(S.boot.settings.brand_color); m.close(); shell(); route(); appearance(); });
+  m.$$('.theme-pick').forEach(x => x.onclick = () => { setIdent(x.dataset.id); applyBrand(S.boot.settings.brand_color); m.close(); appearance(); });
+  m.$('#brandc') && (m.$('#brandc').onclick = () => { localStorage.removeItem('kaya_ident'); S.ident = 'kaya'; applyAppearance(); applyBrand(S.boot.settings.brand_color); m.close(); });
+  m.$$('[data-lang]').forEach(x => x.onclick = () => { setLang(x.dataset.lang); m.close(); shell(); route(); });
 }
-function renderNet() { const n = $('#net'); if (!n) return; const q = pos.queueSize(); n.className = 'net ' + (S.online ? (q ? 'warn' : 'good') : 'bad'); n.textContent = S.online ? (q ? '⟳ ' + q : '●') : '⚠ offline' + (q ? ' · ' + q : ''); n.title = q ? t('offline_q') : ''; }
+function drawNav() {
+  const cur = location.hash.slice(2).split('?')[0];
+  $('#nav').innerHTML = NAV().filter(n => canAny(...n.p)).map(n => {
+    const head = n.g ? `<div class="nav-grp-l">${t(n.g)}</div>` : '';
+    if (!n.kids) return head + `<a class="nav-i ${cur.startsWith(n.to) ? 'on' : ''} ${n.hot ? 'hot' : ''}" href="#/${n.to}"><span class="ni">${ic(n.i)}</span>${t(n.k)}</a>`;
+    const kids = n.kids.filter(k => !k[3] || can(k[3]));
+    if (!kids.length) return head;
+    const open = kids.some(k => cur === k[1] || cur.startsWith(k[1] + '/'));
+    return head + `<details class="nav-g" ${open ? 'open' : ''}><summary><span class="ni">${ic(n.i)}</span>${t(n.k)}</summary>${kids.map(([k, to, icn]) => `<a class="nav-s ${cur === to ? 'on' : ''}" href="#/${to}">${icn ? icn + ' ' : ''}${esc(t(k))}</a>`).join('')}</details>`;
+  }).join('');
+  $$('#nav a').forEach(a => a.addEventListener('click', () => window.__closeSide && window.__closeSide()));
+}
+function renderNet() { const d = $('#acct-dot'); d && d.classList.toggle('off', !S.online); const n = $('#net'); if (!n) return; const q = pos.queueSize(); n.className = 'net ' + (S.online ? (q ? 'warn' : 'good') : 'bad'); n.textContent = S.online ? (q ? '⟳ ' + q : '●') : '⚠ offline' + (q ? ' · ' + q : ''); n.title = q ? t('offline_q') : ''; }
 window.addEventListener('kaya:queue', renderNet);
 
 function passTimer() {
@@ -249,7 +282,7 @@ async function route() {
   const parts = path.split('/');
   let fn = null, args = [];
   for (let n = parts.length; n > 0; n--) { const key = parts.slice(0, n).join('/'); if (ROUTES[key]) { fn = ROUTES[key]; args = parts.slice(n); break; } }
-  if (path === 'more') { $('#side').classList.add('open'); return; }
+  if (path === 'more') { $('#menu')?.click(); history.replaceState(null, '', location.pathname + '#/dash'); return; }
   const view = $('#view'); if (!view) return;
   document.body.classList.toggle('pos-mode', parts[0] === 'pos');
   $$('.bottom-nav a').forEach(a => a.classList.toggle('on', path.startsWith(a.dataset.to)));
@@ -259,5 +292,6 @@ async function route() {
   if (!fn) { view.innerHTML = `<div class="card pad">404 — ${esc(path)}</div>`; return; }
   try { await fn(view, args, params); } catch (e) { console.error(e); view.innerHTML = `<div class="card pad err-box"><b>${t('error')}</b><p>${esc(errText(e))}</p></div>`; }
   view.scrollTop = 0; window.scrollTo(0, 0);
+  const h1 = $('#view h1'); const tt = $('#top-title'); if (tt) tt.textContent = h1 ? h1.textContent.trim() : '';
 }
 export { route };

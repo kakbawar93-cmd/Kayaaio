@@ -7,10 +7,14 @@ export const routes = { calendar: calendarView, giftcards: giftcardsView, assets
 function hexToRgb(h) { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
 function mix(h, w, a) { const [r, g, b] = hexToRgb(h); return `rgb(${Math.round(r + (w - r) * a)}, ${Math.round(g + (w - g) * a)}, ${Math.round(b + (w - b) * a)})`; }
 export function applyBrand(color) {
-  const c = /^#[0-9a-f]{6}$/i.test(color || '') ? color : '#b87333'; const st = document.documentElement.style;
-  st.setProperty('--copper', c); st.setProperty('--copper-2', mix(c, 255, 0.18));
-  st.setProperty('--copper-soft', S.theme === 'dark' ? mix(c, 20, 0.75) : mix(c, 255, 0.86));
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', '#1c1f24');
+  // Company brand colour (from setup/settings) tints the family theme — unless the user picked an identity themselves.
+  const st = document.documentElement.style; const keys = ['--primary', '--grad-a', '--grad-b', '--ring', '--accent', '--accent-foreground', '--sidebar-primary', '--signal', '--sidebar-accent'];
+  keys.forEach(k => st.removeProperty(k));
+  const c = /^#[0-9a-f]{6}$/i.test(color || '') ? color : '';
+  if (!c || localStorage.getItem('kaya_ident') || c.toLowerCase() === '#b87333' || c.toLowerCase() === '#e11d2e') return;
+  const dark = document.documentElement.classList.contains('dark');
+  st.setProperty('--primary', c); st.setProperty('--grad-a', mix(c, 255, 0.12)); st.setProperty('--grad-b', mix(c, 0, 0.28)); st.setProperty('--ring', c); st.setProperty('--sidebar-primary', c); st.setProperty('--signal', mix(c, 255, 0.3)); { const [r, g, b] = hexToRgb(c); st.setProperty('--sidebar-accent', `rgba(${r}, ${g}, ${b}, 0.16)`); }
+  st.setProperty('--accent', dark ? mix(c, 20, 0.78) : mix(c, 255, 0.88)); st.setProperty('--accent-foreground', dark ? mix(c, 255, 0.45) : mix(c, 0, 0.3));
 }
 export function logoImg(cls = 'brand-logo') { const l = S.boot?.settings?.logo; return l ? `<img class="${cls}" src="${esc(l)}" alt="">` : ''; }
 export function readImage(file, max = 360) {
@@ -20,7 +24,7 @@ export function readImage(file, max = 360) {
     r.readAsDataURL(file);
   });
 }
-export const SWATCHES = ['#b87333', '#c9a227', '#d0453d', '#e07a2e', '#1f8f62', '#0f766e', '#2f6fc9', '#4f46e5', '#7c3aed', '#c026d3', '#db2777', '#1c1f24'];
+export const SWATCHES = ['#e11d2e', '#b87333', '#c9a227', '#d0453d', '#e07a2e', '#1f8f62', '#0f766e', '#2f6fc9', '#4f46e5', '#7c3aed', '#c026d3', '#db2777', '#1c1f24'];
 
 // ---------- notifications bell ----------
 export async function bell() {

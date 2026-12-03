@@ -1,5 +1,6 @@
 import { S, t, api, esc, money, num, can, barChart, hbars, docType, statusChip, qtyf } from './core.js';
 import { IND, indName } from './industry.js';
+import { ic } from './icons.js';
 
 export const routes = { dash };
 
@@ -14,10 +15,12 @@ function gettingStarted(st) {
 async function dash(host) {
   const d = await api('report', { name: 'dashboard' });
   const b = S.boot; const inds = (b.settings.industries || []).filter(k => IND[k]);
-  const kpi = (k, v, sub = '', cls = '') => `<div class="kpi ${cls}"><small>${t(k)}</small><b>${v}</b>${sub ? `<span class="muted sm">${sub}</span>` : ''}</div>`;
+  const KI = { today_sales: ['banknote', 'grad'], month_sales: ['chart-column', ''], gross_profit: ['trending-up', 'good'], net_profit: ['circle-dollar-sign', 'good'], receivables: ['hand-coins', 'warn'], payables: ['truck', 'info'], cash_positions: ['wallet', ''], open_jobs: ['wrench', 'info'] };
+  const kpi = (k, v, sub = '', cls = '') => `<div class="kpi ${cls === 'accent' ? '' : cls}"><span class="tile ${cls === 'bad' ? 'bad' : KI[k]?.[1] || ''}">${ic(KI[k]?.[0] || 'layers')}</span><small>${t(k)}</small><b>${v}</b>${sub ? `<span class="muted sm">${sub}</span>` : ''}</div>`;
   const cashBase = d.cash.cashboxes.reduce((a, c) => a + (c.currency === b.settings.base_currency ? c.balance : 0), 0);
-  host.innerHTML = `<div class="page-head"><div><h1>${t('welcome')}، ${esc(b.user.name)}</h1><p class="muted">${esc(b.companies.find(c => c.id === b.company)?.name || '')} · ${new Date().toLocaleDateString(S.lang === 'en' ? 'en-GB' : 'ar-IQ', { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
-    <div class="row gap wrap">${can('pos.sell') ? `<a class="btn primary" href="#/pos">⌁ ${t('nav_pos')}</a>` : ''}${can('sales.create') ? `<a class="btn ghost" href="#/doc/new/sale">＋ ${t('t_sale')}</a>` : ''}${can('purchases.create') ? `<a class="btn ghost" href="#/doc/new/purchase">＋ ${t('t_purchase')}</a>` : ''}${can('cash.manage') ? `<a class="btn ghost" href="#/cash?do=expense">＋ ${t('t_expense')}</a>` : ''}</div></div>
+  host.innerHTML = `<section class="hero"><h1>${t('welcome')}، ${esc(b.user.name)} 👋</h1><p>${esc(b.companies.find(c => c.id === b.company)?.name || '')} · ${new Date().toLocaleDateString(S.lang === 'en' ? 'en-GB' : 'ar-IQ', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+    <div class="hero-stat"><div><small>${t('today_sales')}</small><b>${money(d.today)}</b></div><div><small>${t('month_sales')}</small><b>${money(d.month)}</b></div>${d.gross_profit != null ? `<div><small>${t('gross_profit')}</small><b>${money(d.gross_profit)}</b></div>` : ''}</div>
+    <div class="row gap wrap">${can('pos.sell') ? `<a class="btn primary" href="#/pos">${ic('scan-barcode')} ${t('nav_pos')}</a>` : ''}${can('sales.create') ? `<a class="btn ghost" href="#/doc/new/sale">${ic('plus')} ${t('t_sale')}</a>` : ''}${can('purchases.create') ? `<a class="btn ghost" href="#/doc/new/purchase">${ic('truck')} ${t('t_purchase')}</a>` : ''}${can('cash.manage') ? `<a class="btn ghost" href="#/cash?do=expense">${ic('receipt-text')} ${t('t_expense')}</a>` : ''}${can('cash.manage') ? `<a class="btn ghost" href="#/cash?do=payment_in">${ic('hand-coins')} ${t('receive_payment')}</a>` : ''}</div></section>
   ${gettingStarted(d.setup)}
   <div class="kpis">${kpi('today_sales', money(d.today), '', 'accent')}${kpi('month_sales', money(d.month), num(d.invoices_month) + ' ' + t('invoices'))}
     ${d.gross_profit != null ? kpi('gross_profit', money(d.gross_profit), '', d.gross_profit >= 0 ? 'good' : 'bad') : ''}${d.net_profit != null ? kpi('net_profit', money(d.net_profit), '', d.net_profit >= 0 ? 'good' : 'bad') : ''}
