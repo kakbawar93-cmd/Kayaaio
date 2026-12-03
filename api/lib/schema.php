@@ -47,6 +47,7 @@ function migrate(): void {
         "CREATE INDEX IF NOT EXISTS ix_sessions_user ON sessions (user_id)",
         "CREATE INDEX IF NOT EXISTS ix_sessions_exp ON sessions (expires_at)",
         "CREATE INDEX IF NOT EXISTS ix_fx_rates ON fx_rates (company_id, currency, date)",
+        "CREATE INDEX IF NOT EXISTS ix_audit_ip ON audit (action, ip, at)",
     ];
     foreach ($stmts as $s) {
         if (is_mysql()) { $s = str_replace('CREATE INDEX IF NOT EXISTS', 'CREATE INDEX', $s); $s = str_replace('CREATE UNIQUE INDEX IF NOT EXISTS', 'CREATE UNIQUE INDEX', $s); }
@@ -61,10 +62,14 @@ function migrate(): void {
     $prev = val("SELECT v FROM meta WHERE k='schema_version'");
     if ($prev === null) ins('meta', ['k' => 'schema_version', 'v' => KAYA_VERSION]);
     else q("UPDATE meta SET v=? WHERE k='schema_version'", [KAYA_VERSION]);
+    if ($prev !== null && $prev !== KAYA_VERSION && version_compare((string)$prev, '21.6.0', '<') && installed()) {
+        $owner = val("SELECT id FROM users WHERE role_id='owner' AND username NOT LIKE 'pass:%' ORDER BY created_at LIMIT 1");
+        if ($owner) foreach (all('SELECT * FROM companies WHERE is_demo=1') as $co) { try { reseed_demo($co, (string)$owner); } catch (Throwable $e) { error_log('kaya demo upgrade: ' . $e->getMessage()); } }
+    }
     if ($prev !== KAYA_VERSION) {
         $log = jdec(val("SELECT v FROM meta WHERE k='migrations'")); $log[] = ['from' => $prev, 'to' => KAYA_VERSION, 'at' => gmdate('Y-m-d H:i:s')];
         if (val("SELECT 1 FROM meta WHERE k='migrations'")) q("UPDATE meta SET v=? WHERE k='migrations'", [jd(array_slice($log, -50))]); else ins('meta', ['k' => 'migrations', 'v' => jd($log)]);
-        if (!is_mysql()) { try { db()->exec('PRAGMA optimize'); } catch (Throwable $e) {} }
+        if (!is_mysql()) { try { db()->exec('PRAGMA optimize'); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); } }
     }
 }
 
@@ -73,7 +78,7 @@ function auto_maintenance(): void {
     $day = gmdate('Y-m-d');
     try { if (val("SELECT v FROM meta WHERE k='maint_day'") === $day) return; } catch (Throwable $e) { return; }
     if (val("SELECT 1 FROM meta WHERE k='maint_day'")) q("UPDATE meta SET v=? WHERE k='maint_day'", [$day]); else ins('meta', ['k' => 'maint_day', 'v' => $day]);
-    try { q('DELETE FROM sessions WHERE expires_at<?', [gmdate('Y-m-d H:i:s', time() - 86400 * 7)]); } catch (Throwable $e) {}
+    try { q('DELETE FROM sessions WHERE expires_at<?', [gmdate('Y-m-d H:i:s', time() - 86400 * 7)]); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); }
     if (is_mysql() || !installed()) return;
     try {
         $dir = dirname((string)cfg('db_path')) . '/backups'; if (!is_dir($dir)) @mkdir($dir, 0770, true);
@@ -84,6 +89,36 @@ function auto_maintenance(): void {
         foreach (array_slice($all, 0, max(0, count($all) - 14)) as $old) @unlink($old);
         db()->exec('PRAGMA optimize');
     } catch (Throwable $e) { error_log('kaya maintenance: ' . $e->getMessage()); }
+}
+
+/** keep the demo company "live": move its whole history forward so the latest day is always today */
+function reseed_demo(array $co, string $ownerId): void {
+    @set_time_limit(180);
+    db()->beginTransaction();
+    try {
+        foreach (['records', 'accounts', 'docs', 'stock_moves', 'item_costs', 'journal', 'cash_moves', 'fx_positions', 'fx_rates', 'shifts'] as $t) q("DELETE FROM $t WHERE company_id=?", [$co['id']]);
+        q("DELETE FROM meta WHERE k=? OR k LIKE ?", ['settings:' . $co['id'], 'seq:' . $co['id'] . ':%']);
+        unset($GLOBALS['__kaya_set'][$co['id']]);
+        create_company($co['name'], 'IQD', true, array_keys(INDUSTRIES), $co['id']);
+        seed_demo($co['id'], $ownerId);
+        db()->commit();
+    } catch (Throwable $e) { db()->rollBack(); throw $e; }
+}
+function demo_time_shift(): void {
+    foreach (all("SELECT id FROM companies WHERE is_demo=1") as $co) {
+        $anchor = val('SELECT v FROM meta WHERE k=?', ['demo_anchor:' . $co['id']]); if (!$anchor) continue;
+        $n = (int)floor((strtotime(today()) - strtotime((string)$anchor)) / 86400); if ($n <= 0) continue;
+        $d = fn(string $c) => is_mysql() ? "DATE_FORMAT(DATE_ADD($c, INTERVAL $n DAY), '%Y-%m-%d')" : "date($c, '+$n days')";
+        $dt = fn(string $c) => is_mysql() ? "DATE_FORMAT(DATE_ADD($c, INTERVAL $n DAY), '%Y-%m-%d %H:%i:%s')" : "datetime($c, '+$n days')";
+        db()->beginTransaction();
+        try {
+            q("UPDATE docs SET date={$d('date')}, created_at={$dt('created_at')} WHERE company_id=?", [$co['id']]);
+            foreach (['journal', 'stock_moves', 'cash_moves', 'fx_rates'] as $t) q("UPDATE $t SET date={$d('date')} WHERE company_id=?", [$co['id']]);
+            q("UPDATE stock_moves SET expiry={$d('expiry')} WHERE company_id=? AND expiry<>''", [$co['id']]);
+            q('UPDATE meta SET v=? WHERE k=?', [today(), 'demo_anchor:' . $co['id']]);
+            db()->commit();
+        } catch (Throwable $e) { db()->rollBack(); throw $e; }
+    }
 }
 
 function add_column(string $t, string $c, string $type): void {
@@ -184,107 +219,207 @@ function create_company(string $name, string $base, bool $demo = false, array $i
 }
 
 function seed_demo(string $company, string $ownerId): void {
-    $prev = Ctx::$company; $prevU = Ctx::$user; $prevP = Ctx::$perms;
+    // Realistic demo: a mixed Kurdistan store (mobiles, accessories, market, pharmacy corner, café, gold & services) with 75 days of history
+    $prev = Ctx::$company; $prevU = Ctx::$user; $prevP = Ctx::$perms; $prevD = Ctx::$maxDiscount;
     Ctx::$company = $company; Ctx::$perms = ['*']; Ctx::$maxDiscount = 100;
     Ctx::$user = one('SELECT * FROM users WHERE id=?', [$ownerId]);
-    set_settings(['industries' => array_keys(INDUSTRIES), 'primary_industry' => 'retail', 'gold_rates' => ['24' => 146000, '22' => 134000, '21' => 128000, '18' => 109500],
+    mt_srand(2126);
+    set_settings(['industries' => array_keys(INDUSTRIES), 'primary_industry' => 'retail', 'company_display' => 'Kaya Demo / کۆمپانیای نموونە',
+        'phone' => '0750 133 5383', 'address' => 'هەولێر، شەقامی ٦٠ مەتری، نزیک ڕاستەوخۆی ئیمپایەر', 'email' => 'demo@kayapc.org', 'website' => 'www.kayapc.org',
+        'receipt_header' => 'سوپاس بۆ هەڵبژاردنی ئێمە', 'receipt_footer' => 'گۆڕینەوە تا ٧ ڕۆژ بە پسوڵە · www.kayapc.org', 'invoice_terms' => "گەرەنتی بەپێی کارتی کۆمپانیا.\nکاڵای فرۆشراو بە پسوڵە دەگۆڕدرێتەوە تا ٧ ڕۆژ.",
+        'gold_rates' => ['24' => 146000, '22' => 134000, '21' => 128000, '18' => 109500], 'points_per' => 1000, 'expiry_alert_days' => 60,
         'fx_board' => ['USD' => ['buy' => 1455, 'sell' => 1465], 'EUR' => ['buy' => 1680, 'sell' => 1700], 'TRY' => ['buy' => 33, 'sell' => 35]], 'public_catalog' => true]);
+    // USD rate history (one rate per day, small daily moves like the real market)
+    q("DELETE FROM fx_rates WHERE company_id=? AND currency='USD'", [$company]);
+    $r = 1468;
+    for ($i = 75; $i >= 0; $i--) { $r = max(1440, min(1495, $r + mt_rand(-4, 4))); ins('fx_rates', ['id' => uid(), 'company_id' => $company, 'currency' => 'USD', 'rate' => $r, 'buy' => $r - 5, 'sell' => $r + 5, 'date' => date('Y-m-d', strtotime("-$i days")), 'source' => 'market', 'user_id' => null]); }
     $wh = rec_list('warehouse')[0]['id'];
+    $wh2 = rec_save('warehouse', ['name' => 'کۆگای سلێمانی', 'code' => 'WH2', 'branch_id' => rec_save('branch', ['name' => 'لقی سلێمانی', 'code' => 'SUL', 'city' => 'سلێمانی'], false)['id']], false)['id'];
     $cats = [];
-    foreach (['مۆبایل', 'ئێکسسوار', 'خواردن', 'جلوبەرگ', 'جوانکاری', 'دەرمان', 'زێڕ', 'کتێب', 'خواردنگە', 'خزمەتگوزاری'] as $c) $cats[$c] = rec_save('category', ['name' => $c], false)['id'];
+    foreach (['مۆبایل', 'ئێکسسوار', 'کۆمپیوتەر', 'خواردن', 'خواردنەوە', 'پاککەرەوە', 'جلوبەرگ', 'جوانکاری', 'دەرمان', 'زێڕ', 'کتێب و قرتاسیە', 'خواردنگە', 'خزمەتگوزاری'] as $c) $cats[$c] = rec_save('category', ['name' => $c], false)['id'];
+    // name, category, price, cost, track, extra, opening qty
     $P = [
-        ['iPhone 16 Pro 256GB', 'مۆبایل', 1650000, 1500000, 'serial', ['brand' => 'Apple', 'storage' => '256GB', 'color' => 'Titanium', 'condition' => 'new', 'warranty_months' => 12]],
-        ['Samsung Galaxy S25', 'مۆبایل', 1180000, 1050000, 'serial', ['brand' => 'Samsung', 'storage' => '256GB', 'warranty_months' => 12]],
-        ['کەیبڵی USB-C', 'ئێکسسوار', 7000, 3000, 'none', ['brand' => 'Anker']],
-        ['شەحنەی خێرا 25W', 'ئێکسسوار', 18000, 9000, 'none', []],
-        ['برنجی تایلەندی ٥کگم', 'خواردن', 14500, 11800, 'batch', ['unit' => 'کیس']],
-        ['شیری کاکا ١لیتر', 'خواردن', 1750, 1250, 'batch', []],
-        ['تەماتە (کگم)', 'خواردن', 1250, 800, 'none', ['unit' => 'kg', 'scale' => true, 'plu' => '00012']],
-        ['کراسی پیاوانە - M - شین', 'جلوبەرگ', 32000, 18000, 'none', ['size' => 'M', 'color' => 'شین', 'model' => 'SHIRT-01']],
-        ['کراسی پیاوانە - L - شین', 'جلوبەرگ', 32000, 18000, 'none', ['size' => 'L', 'color' => 'شین', 'model' => 'SHIRT-01']],
-        ['Arencia Rice Mochi Cleanser', 'جوانکاری', 22000, 14000, 'batch', ['brand' => 'Arencia', 'shade' => '']],
-        ['Panadol Extra 24 tab', 'دەرمان', 3500, 2300, 'batch', ['generic_name' => 'Paracetamol + Caffeine', 'active_ingredient' => 'Paracetamol 500mg', 'dosage_form' => 'Tablet', 'rx_required' => false]],
-        ['Augmentin 1g', 'دەرمان', 9500, 6800, 'batch', ['generic_name' => 'Amoxicillin/Clavulanate', 'dosage_form' => 'Tablet', 'rx_required' => true]],
-        ['ئەنگوستیلەی زێڕ ٢١', 'زێڕ', 0, 0, 'serial', ['karat' => '21', 'weight_g' => 4.2, 'making_type' => 'per_g', 'making_charge' => 9000, 'stone_value' => 0, 'gold_priced' => true]],
-        ['کتێبی شازادە بچکۆلە', 'کتێب', 8000, 5000, 'none', ['isbn' => '9789953881234', 'author' => 'Antoine de Saint-Exupéry', 'publisher' => 'دەزگای ئاراس']],
-        ['قاوەی لاتێ', 'خواردنگە', 4000, 0, 'recipe', ['recipe' => []]],
-        ['شیری قاوە (لیتر)', 'خواردنگە', 0, 1500, 'none', ['ingredient' => true]],
-        ['قاوەی ئێسپرێسۆ (گرام)', 'خواردنگە', 0, 40, 'none', ['ingredient' => true]],
-        ['گۆڕینی شاشەی مۆبایل', 'خزمەتگوزاری', 45000, 0, 'service', []],
+        ['iPhone 16 Pro 256GB', 'مۆبایل', 1650000, 1500000, 'serial', ['brand' => 'Apple', 'storage' => '256GB', 'color' => 'Titanium', 'condition' => 'new', 'warranty_months' => 12], 4],
+        ['iPhone 15 128GB', 'مۆبایل', 1080000, 975000, 'serial', ['brand' => 'Apple', 'storage' => '128GB', 'warranty_months' => 12], 8],
+        ['Samsung Galaxy S25 Ultra', 'مۆبایل', 1720000, 1560000, 'serial', ['brand' => 'Samsung', 'storage' => '512GB', 'warranty_months' => 12], 3],
+        ['Samsung Galaxy A56', 'مۆبایل', 545000, 480000, 'serial', ['brand' => 'Samsung', 'storage' => '256GB', 'warranty_months' => 12], 16],
+        ['Xiaomi Redmi Note 14', 'مۆبایل', 335000, 290000, 'serial', ['brand' => 'Xiaomi', 'storage' => '256GB', 'warranty_months' => 12], 16],
+        ['کەیبڵی USB-C بۆ Lightning', 'ئێکسسوار', 12000, 5000, 'none', ['brand' => 'Anker'], 80],
+        ['کەیبڵی USB-C', 'ئێکسسوار', 7000, 3000, 'none', ['brand' => 'Baseus'], 120],
+        ['شەحنەی خێرا 25W', 'ئێکسسوار', 18000, 9000, 'none', ['brand' => 'Samsung'], 60],
+        ['شەحنەی 65W GaN', 'ئێکسسوار', 38000, 22000, 'none', ['brand' => 'Anker'], 25],
+        ['پاوەربانکی 20000mAh', 'ئێکسسوار', 32000, 19000, 'none', ['brand' => 'Baseus'], 30],
+        ['AirPods Pro 2', 'ئێکسسوار', 315000, 270000, 'none', ['brand' => 'Apple', 'warranty_months' => 12], 8],
+        ['گلاسی شاشە (Full Glue)', 'ئێکسسوار', 5000, 1200, 'none', [], 200],
+        ['کەڤەری سیلیکۆن', 'ئێکسسوار', 8000, 2500, 'none', [], 150],
+        ['لاپتۆپی HP 250 G10 i5', 'کۆمپیوتەر', 860000, 760000, 'serial', ['brand' => 'HP', 'warranty_months' => 12], 3],
+        ['ماوسی بێتەل', 'کۆمپیوتەر', 15000, 7000, 'none', ['brand' => 'Logitech'], 40],
+        ['فلاشی 64GB', 'کۆمپیوتەر', 9000, 4500, 'none', ['brand' => 'SanDisk'], 70],
+        ['برنجی تایلەندی ٥کگم', 'خواردن', 14500, 11800, 'batch', ['unit' => 'کیس'], 0],
+        ['ڕۆنی خواردن ١.٨ لیتر', 'خواردن', 5250, 4300, 'batch', [], 0],
+        ['شەکر ١کگم', 'خواردن', 1500, 1150, 'none', ['unit' => 'kg'], 150],
+        ['تەماتە (کگم)', 'خواردن', 1250, 800, 'none', ['unit' => 'kg', 'scale' => true, 'plu' => '00012'], 120],
+        ['نانی سەمون (٥ دانە)', 'خواردن', 1000, 650, 'none', [], 100],
+        ['هێلکە (٣٠ دانە)', 'خواردن', 6500, 5400, 'batch', [], 0],
+        ['چای لیپتۆن ١٠٠ کیسە', 'خواردنەوە', 4500, 3300, 'none', ['brand' => 'Lipton'], 60],
+        ['نێسکافێ گۆڵد ٢٠٠گم', 'خواردنەوە', 17500, 13800, 'none', ['brand' => 'Nescafé'], 30],
+        ['پێپسی ٣٣٠ملل', 'خواردنەوە', 500, 330, 'none', ['brand' => 'Pepsi', 'pack_name' => 'کارتۆن', 'pack_qty' => 24, 'pack_price' => 10500, 'pack_barcode' => '6290000000330'], 480],
+        ['ئاوی معدەنی ٥٠٠ملل', 'خواردنەوە', 250, 150, 'none', ['pack_name' => 'کارتۆن', 'pack_qty' => 24, 'pack_price' => 5000, 'pack_barcode' => '6290000000500'], 720],
+        ['شیری کاکا ١لیتر', 'خواردنەوە', 1750, 1250, 'batch', [], 0],
+        ['پێرسیل ٣کگم', 'پاککەرەوە', 13000, 10200, 'none', ['brand' => 'Persil'], 30],
+        ['فەیری ٧٥٠ملل', 'پاککەرەوە', 3500, 2550, 'none', ['brand' => 'Fairy'], 60],
+        ['دیتۆڵ ٥٠٠ملل', 'پاککەرەوە', 4750, 3500, 'none', ['brand' => 'Dettol'], 40],
+        ['کراسی پیاوانە - M - شین', 'جلوبەرگ', 32000, 18000, 'none', ['size' => 'M', 'color' => 'شین', 'model' => 'SHIRT-01'], 15],
+        ['کراسی پیاوانە - L - شین', 'جلوبەرگ', 32000, 18000, 'none', ['size' => 'L', 'color' => 'شین', 'model' => 'SHIRT-01'], 15],
+        ['پانتۆڵی جینز - 32', 'جلوبەرگ', 45000, 26000, 'none', ['size' => '32', 'model' => 'JEANS-07'], 12],
+        ['Arencia Rice Mochi Cleanser', 'جوانکاری', 22000, 14000, 'batch', ['brand' => 'Arencia'], 0],
+        ['کرێمی تیشکی خۆر SPF50', 'جوانکاری', 18000, 11000, 'batch', ['brand' => 'La Roche-Posay'], 0],
+        ['شامپۆی Head & Shoulders', 'جوانکاری', 6500, 4800, 'none', ['brand' => 'Head & Shoulders'], 40],
+        ['Panadol Extra 24 tab', 'دەرمان', 3500, 2300, 'batch', ['generic_name' => 'Paracetamol + Caffeine', 'active_ingredient' => 'Paracetamol 500mg', 'dosage_form' => 'Tablet', 'rx_required' => false], 0],
+        ['Augmentin 1g', 'دەرمان', 9500, 6800, 'batch', ['generic_name' => 'Amoxicillin/Clavulanate', 'dosage_form' => 'Tablet', 'rx_required' => true], 0],
+        ['Vitamin C 1000mg', 'دەرمان', 7500, 4900, 'batch', ['generic_name' => 'Ascorbic acid', 'dosage_form' => 'Effervescent'], 0],
+        ['ئەنگوستیلەی زێڕ ٢١', 'زێڕ', 0, 0, 'serial', ['karat' => '21', 'weight_g' => 4.2, 'making_type' => 'per_g', 'making_charge' => 9000, 'stone_value' => 0, 'gold_priced' => true], 0],
+        ['زنجیری زێڕ ١٨ - ٨گم', 'زێڕ', 0, 0, 'serial', ['karat' => '18', 'weight_g' => 8, 'making_type' => 'per_g', 'making_charge' => 7000, 'gold_priced' => true], 0],
+        ['کتێبی شازادە بچکۆلە', 'کتێب و قرتاسیە', 8000, 5000, 'none', ['isbn' => '9789953881234', 'author' => 'Antoine de Saint-Exupéry', 'publisher' => 'دەزگای ئاراس'], 25],
+        ['دەفتەری ١٠٠ لاپەڕە', 'کتێب و قرتاسیە', 1500, 800, 'none', [], 200],
+        ['قاوەی لاتێ', 'خواردنگە', 4000, 0, 'recipe', ['recipe' => []], 0],
+        ['قاوەی ئێسپرێسۆ', 'خواردنگە', 2500, 0, 'recipe', ['recipe' => []], 0],
+        ['شیری قاوە (لیتر)', 'خواردنگە', 0, 1500, 'none', ['ingredient' => true], 400],
+        ['قاوەی ئێسپرێسۆ (گرام)', 'خواردنگە', 0, 40, 'none', ['ingredient' => true], 40000],
+        ['گۆڕینی شاشەی مۆبایل', 'خزمەتگوزاری', 45000, 0, 'service', [], 0],
+        ['سۆفتوێر و فۆرمات', 'خزمەتگوزاری', 15000, 0, 'service', [], 0],
     ];
-    $ids = [];
-    $i = 0;
+    $ids = []; $i = 0;
     foreach ($P as [$name, $cat, $price, $cost, $track, $extra]) {
         $i++;
         $type = in_array($track, ['recipe', 'service']) ? $track : 'stock';
         $prod = rec_save('product', array_merge(['name' => $name, 'sku' => 'KY-' . str_pad((string)$i, 4, '0', STR_PAD_LEFT), 'barcode' => '62' . str_pad((string)(10000000000 + $i * 7919), 11, '0', STR_PAD_LEFT),
-            'category_id' => $cats[$cat], 'category' => $cat, 'price' => $price, 'wholesale_price' => round($price * 0.9, -2), 'cost' => $cost, 'type' => $type,
-            'track' => in_array($track, ['batch', 'serial']) ? $track : 'none', 'unit' => $extra['unit'] ?? 'دانە', 'tax_pct' => 0, 'min_stock' => 5, 'active' => true], $extra), false);
+            'category_id' => $cats[$cat], 'category' => $cat, 'price' => $price, 'wholesale_price' => round($price * 0.92, -2), 'cost' => $cost, 'type' => $type,
+            'track' => in_array($track, ['batch', 'serial']) ? $track : 'none', 'unit' => $extra['unit'] ?? 'دانە', 'tax_pct' => 0, 'min_stock' => $track === 'serial' ? 1 : 10, 'reorder_qty' => $track === 'serial' ? 3 : 40, 'active' => true], $extra), false);
         $ids[$name] = $prod['id'];
     }
-    // recipe for latte
-    $latte = rec_get($ids['قاوەی لاتێ']);
-    rec_save('product', ['id' => $latte['id'], 'recipe' => [['product_id' => $ids['شیری قاوە (لیتر)'], 'qty' => 0.25], ['product_id' => $ids['قاوەی ئێسپرێسۆ (گرام)'], 'qty' => 18]]], false);
+    rec_save('product', ['id' => $ids['قاوەی لاتێ'], 'recipe' => [['product_id' => $ids['شیری قاوە (لیتر)'], 'qty' => 0.25], ['product_id' => $ids['قاوەی ئێسپرێسۆ (گرام)'], 'qty' => 18]]], false);
+    rec_save('product', ['id' => $ids['قاوەی ئێسپرێسۆ'], 'recipe' => [['product_id' => $ids['قاوەی ئێسپرێسۆ (گرام)'], 'qty' => 18]]], false);
 
-    $sup = rec_save('supplier', ['name' => 'کۆمپانیای ئاسیا بۆ بازرگانی', 'phone' => '07501112233', 'city' => 'هەولێر', 'payment_terms' => 30], false);
-    $sup2 = rec_save('supplier', ['name' => 'Gulf Pharma Distribution', 'phone' => '07701234567', 'city' => 'سلێمانی'], false);
-    $c1 = rec_save('customer', ['name' => 'ئاراس محەمەد', 'phone' => '07501234567', 'city' => 'هەولێر', 'credit_limit' => 2000000, 'group' => 'retail', 'points' => 0], false);
-    $c2 = rec_save('customer', ['name' => 'مارکێتی نەورۆز', 'phone' => '07709876543', 'city' => 'دهۆک', 'credit_limit' => 10000000, 'group' => 'wholesale', 'price_list' => 'wholesale'], false);
-    rec_save('customer', ['name' => 'شیلان عەلی', 'phone' => '07502223344', 'city' => 'سلێمانی', 'credit_limit' => 0, 'birthday' => '1996-03-21'], false);
+    $S = [];
+    foreach ([['کۆمپانیای ئاسیا بۆ بازرگانی', '07501112233', 'هەولێر', 30], ['Gulf Pharma Distribution', '07701234567', 'سلێمانی', 45], ['کۆمپانیای نەوا بۆ خۆراک', '07504445566', 'دهۆک', 15],
+        ['Smart Mobile Wholesale', '07507001122', 'هەولێر', 30], ['زێڕنگری ڕۆژهەڵات', '07709990011', 'سلێمانی', 0], ['کۆمپانیای پاکی بۆ مادەی پاککەرەوە', '07502223311', 'هەولێر', 30]] as [$n, $ph, $c, $terms])
+        $S[] = rec_save('supplier', ['name' => $n, 'phone' => $ph, 'city' => $c, 'payment_terms' => $terms], false);
+    $C = [];
+    $cities = ['هەولێر', 'سلێمانی', 'دهۆک', 'هەڵەبجە', 'زاخۆ', 'کۆیە', 'ڕانیە', 'کەرکووک', 'سۆران', 'چەمچەماڵ'];
+    foreach ([['ئاراس محەمەد', 2000000], ['شیلان عەلی', 0], ['هاوکار ئەحمەد', 1500000], ['ڕێزان جەمال', 0], ['دیار قادر', 3000000], ['ژیان عومەر', 500000], ['بەهرۆز سەعید', 0], ['ئاوات کەریم', 1000000],
+        ['نازدار حسێن', 0], ['سەروەر ڕەشید', 2000000], ['کاروان عەبدوڵا', 0], ['تارا مستەفا', 750000], ['هێرش فاروق', 0], ['بەناز ئیبراهیم', 0], ['شوان مەحمود', 1500000], ['لەیلا ئەنوەر', 0],
+        ['زانا ئیسماعیل', 0], ['ڕۆژگار حەمە', 1000000], ['ئارام ئەمین', 0], ['سۆزان جەلال', 0]] as $k => [$n, $cl])
+        $C[] = rec_save('customer', ['name' => $n, 'phone' => '0750' . str_pad((string)(1000000 + $k * 137911 % 8999999), 7, '0', STR_PAD_LEFT), 'city' => $cities[$k % count($cities)], 'credit_limit' => $cl, 'group' => 'retail', 'points' => 0,
+            'birthday' => $k % 4 === 0 ? date('Y-m-d', strtotime('-' . (22 + $k) . ' years +' . ($k * 3) . ' days')) : ''], false);
+    foreach ([['مارکێتی نەورۆز', 'دهۆک', 10000000], ['سوپەرمارکێتی لاڤ', 'هەولێر', 8000000], ['مۆبایل سەنتەری ئاسۆ', 'سلێمانی', 15000000]] as [$n, $c, $cl])
+        $C[] = rec_save('customer', ['name' => $n, 'phone' => '07709' . mt_rand(100000, 999999), 'city' => $c, 'credit_limit' => $cl, 'group' => 'wholesale', 'price_list' => 'wholesale'], false);
+    $wholesale = array_slice($C, -3);
 
-    $exp1 = date('Y-m-d', strtotime('+40 days')); $exp2 = date('Y-m-d', strtotime('+400 days'));
+    // opening stock 75 days ago (batches with realistic expiry, IMEIs for phones)
+    $d0 = date('Y-m-d', strtotime('-75 days'));
     $lines = [];
-    foreach ($P as [$name, $cat, $price, $cost, $track]) {
-        if (in_array($track, ['recipe', 'service'])) continue;
+    foreach ($P as [$name, $cat, $price, $cost, $track, $extra, $q]) {
         $id = $ids[$name];
         if ($track === 'serial') {
             $serials = [];
-            for ($k = 1; $k <= 3; $k++) $serials[] = '35' . substr(md5($name . $k), 0, 13);
-            if ($name === 'ئەنگوستیلەی زێڕ ٢١') { $cost = 560000; $serials = ['G21-0001', 'G21-0002']; }
+            if ($cat === 'زێڕ') { $serials = [($extra['karat'] === '21' ? 'G21-' : 'G18-') . '0001', ($extra['karat'] === '21' ? 'G21-' : 'G18-') . '0002', ($extra['karat'] === '21' ? 'G21-' : 'G18-') . '0003']; $cost = (int)round($extra['weight_g'] * ($extra['karat'] === '21' ? 121000 : 103000)); }
+            else for ($k = 1; $k <= $q; $k++) $serials[] = '35' . substr(md5($name . $k), 0, 13);
             $lines[] = ['product_id' => $id, 'qty' => count($serials), 'price' => $cost, 'serials' => $serials];
         } elseif ($track === 'batch') {
-            $lines[] = ['product_id' => $id, 'qty' => 20, 'price' => $cost, 'batch' => 'B' . date('ym') . 'A', 'expiry' => $exp1];
-            $lines[] = ['product_id' => $id, 'qty' => 30, 'price' => $cost, 'batch' => 'B' . date('ym') . 'B', 'expiry' => $exp2];
-        } else {
-            $lines[] = ['product_id' => $id, 'qty' => str_contains($name, 'قاوە') || str_contains($name, 'شیری قاوە') ? 2000 : 40, 'price' => $cost];
-        }
+            $lines[] = ['product_id' => $id, 'qty' => 60, 'price' => $cost, 'batch' => 'L' . date('ym', strtotime($d0)) . 'A', 'expiry' => date('Y-m-d', strtotime('+35 days'))];
+            $lines[] = ['product_id' => $id, 'qty' => 260, 'price' => $cost, 'batch' => 'L' . date('ym', strtotime($d0)) . 'B', 'expiry' => date('Y-m-d', strtotime('+420 days'))];
+        } elseif (!in_array($track, ['recipe', 'service'])) $lines[] = ['product_id' => $id, 'qty' => !empty($extra['ingredient']) || $q < 30 ? $q : max($q * 3, 260), 'price' => $cost];
     }
-    $d = date('Y-m-d', strtotime('-20 days'));
-    post_doc(['type' => 'opening_stock', 'date' => $d, 'warehouse_id' => $wh, 'lines' => $lines, 'currency' => base_cur()]);
-    $cash = rec_list('cashbox');
-    $box = null; $usdBox = null;
-    foreach ($cash as $cb) { if ($cb['currency'] === base_cur() && ($cb['kind'] ?? '') === 'cash') $box = $cb['id']; if ($cb['currency'] === 'USD') $usdBox = $cb['id']; }
-    post_doc(['type' => 'cash_in', 'date' => $d, 'cashbox_id' => $box, 'amount' => 25000000, 'account' => '3100', 'note' => 'سەرمایەی دەستپێک']);
-    // sales over last 14 days
-    $sellable = ['کەیبڵی USB-C', 'شەحنەی خێرا 25W', 'برنجی تایلەندی ٥کگم', 'شیری کاکا ١لیتر', 'کراسی پیاوانە - M - شین', 'Arencia Rice Mochi Cleanser', 'Panadol Extra 24 tab', 'کتێبی شازادە بچکۆلە', 'قاوەی لاتێ'];
-    mt_srand(21);
-    for ($day = 14; $day >= 0; $day--) {
-        $n = mt_rand(2, 4);
-        for ($s = 0; $s < $n; $s++) {
-            $ls = [];
-            foreach (array_rand(array_flip($sellable), 2) as $nm) { $p = rec_get($ids[$nm]); $ls[] = ['product_id' => $p['id'], 'qty' => mt_rand(1, 3), 'price' => $p['price']]; }
+    post_doc(['type' => 'opening_stock', 'date' => $d0, 'warehouse_id' => $wh, 'lines' => $lines, 'currency' => base_cur()]);
+    post_doc(['type' => 'opening_stock', 'date' => $d0, 'warehouse_id' => $wh2, 'lines' => [['product_id' => $ids['کەیبڵی USB-C'], 'qty' => 60, 'price' => 3000], ['product_id' => $ids['گلاسی شاشە (Full Glue)'], 'qty' => 100, 'price' => 1200], ['product_id' => $ids['کەڤەری سیلیکۆن'], 'qty' => 80, 'price' => 2500]], 'currency' => base_cur()]);
+    $box = null; $usdBox = null; $fib = null; $wallet = null;
+    foreach (rec_list('cashbox') as $cb) { $k = $cb['kind'] ?? 'cash'; if ($cb['currency'] === base_cur() && $k === 'cash') $box = $cb['id']; if ($cb['currency'] === 'USD') $usdBox = $cb['id']; if ($k === 'bank') $fib = $cb['id']; if ($k === 'wallet') $wallet = $cb['id']; }
+    post_doc(['type' => 'cash_in', 'date' => $d0, 'cashbox_id' => $box, 'amount' => 40000000, 'account' => '3100', 'note' => 'سەرمایەی دەستپێک']);
+    post_doc(['type' => 'cash_in', 'date' => $d0, 'cashbox_id' => $usdBox, 'amount' => 5000, 'account' => '3100', 'note' => 'سەرمایەی دۆلار']);
+
+    // 60 days of trading — busier Thursdays/Fridays, cash · FIB · ZainCash · USD · credit, wholesale orders, café, phones
+    $daily = ['کەیبڵی USB-C', 'گلاسی شاشە (Full Glue)', 'کەڤەری سیلیکۆن', 'شەحنەی خێرا 25W', 'پێپسی ٣٣٠ملل', 'ئاوی معدەنی ٥٠٠ملل', 'شەکر ١کگم', 'نانی سەمون (٥ دانە)', 'چای لیپتۆن ١٠٠ کیسە',
+        'فەیری ٧٥٠ملل', 'دیتۆڵ ٥٠٠ملل', 'شامپۆی Head & Shoulders', 'دەفتەری ١٠٠ لاپەڕە', 'فلاشی 64GB', 'ماوسی بێتەل', 'کەیبڵی USB-C بۆ Lightning', 'تەماتە (کگم)', 'نێسکافێ گۆڵد ٢٠٠گم', 'پێرسیل ٣کگم',
+        'برنجی تایلەندی ٥کگم', 'ڕۆنی خواردن ١.٨ لیتر', 'هێلکە (٣٠ دانە)', 'شیری کاکا ١لیتر', 'Panadol Extra 24 tab', 'Vitamin C 1000mg', 'قاوەی لاتێ', 'قاوەی ئێسپرێسۆ', 'پاوەربانکی 20000mAh', 'کرێمی تیشکی خۆر SPF50', 'Arencia Rice Mochi Cleanser'];
+    $price = []; foreach ($P as [$name, , $pr]) $price[$name] = $pr;
+    $usdRate = fn($d) => (float)(val("SELECT rate FROM fx_rates WHERE company_id=? AND currency='USD' AND date<=? ORDER BY date DESC LIMIT 1", [$company, $d]) ?: 1460);
+    $n = 0;
+    for ($day = 45; $day >= 0; $day--) {
+        $date = date('Y-m-d', strtotime("-$day days")); $dow = (int)date('N', strtotime($date));
+        $count = ($dow === 4 || $dow === 5 ? mt_rand(22, 30) : mt_rand(14, 21)) - ($day === 0 ? 8 : 0);
+        for ($s = 0; $s < $count; $s++) {
+            $ls = []; $pick = array_rand(array_flip($daily), mt_rand(1, 5)); if (!is_array($pick)) $pick = [$pick];
+            foreach ($pick as $nm) $ls[] = ['product_id' => $ids[$nm], 'qty' => in_array($nm, ['پێپسی ٣٣٠ملل', 'ئاوی معدەنی ٥٠٠ملل', 'نانی سەمون (٥ دانە)']) ? mt_rand(2, 6) : (str_contains($nm, 'تەماتە') ? mt_rand(1, 3) : 1), 'price' => $price[$nm]];
             $tot = array_sum(array_map(fn($l) => $l['qty'] * $l['price'], $ls));
-            post_doc(['type' => 'sale', 'date' => date('Y-m-d', strtotime("-$day days")), 'warehouse_id' => $wh, 'party_id' => $s === 0 && $day % 5 === 0 ? $c2['id'] : null,
-                'lines' => $ls, 'payments' => ($s === 0 && $day % 5 === 0) ? [] : [['cashbox_id' => $box, 'amount' => $tot, 'currency' => base_cur(), 'method' => 'cash']], 'currency' => base_cur(),
-                'client_uuid' => 'seed-' . $company . "-$day-$s"]);
+            $roll = mt_rand(1, 100); $party = null; $pay = [];
+            if ($roll <= 58) $pay = [['cashbox_id' => $box, 'amount' => $tot, 'currency' => base_cur(), 'method' => 'cash']];
+            elseif ($roll <= 74) $pay = [['cashbox_id' => $fib, 'amount' => $tot, 'currency' => base_cur(), 'method' => 'bank']];
+            elseif ($roll <= 86) $pay = [['cashbox_id' => $wallet, 'amount' => $tot, 'currency' => base_cur(), 'method' => 'wallet']];
+            elseif ($roll <= 93) { $u = ceil($tot / $usdRate($date)); $pay = [['cashbox_id' => $usdBox, 'amount' => $u, 'currency' => 'USD', 'method' => 'cash', 'rate' => $usdRate($date)]]; }
+            else { $withLimit = array_values(array_filter(array_slice($C, 0, 20), fn($c) => (float)$c['credit_limit'] > 0)); $party = $withLimit[mt_rand(0, count($withLimit) - 1)]; }
+            if (!$party && mt_rand(1, 100) <= 35) $party = $C[mt_rand(0, 19)];
+            try { post_doc(['type' => 'sale', 'date' => $date, 'warehouse_id' => $wh, 'party_id' => $party['id'] ?? null, 'lines' => $ls, 'payments' => $pay, 'currency' => base_cur(), 'client_uuid' => "seed-$company-$day-$s"]); $n++; } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); }
         }
+        // weekly wholesale order on credit, and phones a few times a week
+        if ($dow === 1) { $w = $wholesale[$day % 3]; try { post_doc(['type' => 'sale', 'date' => $date, 'warehouse_id' => $wh, 'party_id' => $w['id'], 'price_list' => 'wholesale', 'lines' => [['product_id' => $ids['پێپسی ٣٣٠ملل'], 'qty' => 48, 'price' => round(500 * 0.92, -2)], ['product_id' => $ids['ئاوی معدەنی ٥٠٠ملل'], 'qty' => 48, 'price' => round(250 * 0.92, -2)], ['product_id' => $ids['شەکر ١کگم'], 'qty' => 10, 'price' => round(1500 * 0.92, -2)]], 'payments' => [], 'currency' => base_cur(), 'client_uuid' => "seed-w-$company-$day"]); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); } }
+        if ($day % 2 === 0 || $dow === 5) {
+            $phones = ['Samsung Galaxy A56', 'Xiaomi Redmi Note 14', 'iPhone 15 128GB', 'Samsung Galaxy A56', 'Xiaomi Redmi Note 14'];
+            $ph = $phones[$day % 5]; $pid = $ids[$ph];
+            $ser = val("SELECT serial FROM stock_moves WHERE company_id=? AND product_id=? GROUP BY serial HAVING SUM(qty)>0 ORDER BY serial LIMIT 1", [$company, $pid]);
+            if ($ser) { $cu = $C[mt_rand(0, 19)]; $pr = $price[$ph]; $u = round($pr / $usdRate($date)); try { post_doc(['type' => 'sale', 'date' => $date, 'warehouse_id' => $wh, 'party_id' => $cu['id'], 'lines' => [['product_id' => $pid, 'qty' => 1, 'price' => $pr, 'serials' => [$ser]], ['product_id' => $ids['گلاسی شاشە (Full Glue)'], 'qty' => 1, 'price' => 5000]], 'payments' => [['cashbox_id' => $usdBox, 'amount' => $u, 'currency' => 'USD', 'method' => 'cash', 'rate' => $usdRate($date)], ['cashbox_id' => $box, 'amount' => max(0, $pr + 5000 - $u * $usdRate($date)), 'currency' => base_cur(), 'method' => 'cash']], 'currency' => base_cur(), 'client_uuid' => "seed-p-$company-$day"]); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); } }
+        }
+        // restock every 10 days (some on supplier credit), pay suppliers
+        if ($day % 10 === 5) {
+            try { post_doc(['type' => 'purchase', 'date' => $date, 'party_id' => $S[2]['id'], 'warehouse_id' => $wh, 'lines' => [['product_id' => $ids['پێپسی ٣٣٠ملل'], 'qty' => 240, 'price' => 330], ['product_id' => $ids['ئاوی معدەنی ٥٠٠ملل'], 'qty' => 240, 'price' => 150], ['product_id' => $ids['شەکر ١کگم'], 'qty' => 80, 'price' => 1150], ['product_id' => $ids['نانی سەمون (٥ دانە)'], 'qty' => 100, 'price' => 650]], 'payments' => $day % 20 === 5 ? [['cashbox_id' => $box, 'amount' => 330 * 240 + 150 * 240 + 1150 * 80 + 650 * 100, 'currency' => base_cur(), 'method' => 'cash']] : [], 'currency' => base_cur()]); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); }
+            try { post_doc(['type' => 'purchase', 'date' => $date, 'party_id' => $S[0]['id'], 'warehouse_id' => $wh, 'lines' => [['product_id' => $ids['کەیبڵی USB-C'], 'qty' => 50, 'price' => 2.1], ['product_id' => $ids['گلاسی شاشە (Full Glue)'], 'qty' => 100, 'price' => 0.8], ['product_id' => $ids['شەحنەی خێرا 25W'], 'qty' => 20, 'price' => 6.2]], 'currency' => 'USD', 'rate' => $usdRate($date), 'landed' => [['label' => 'گەیاندن', 'amount' => 25000]], 'payments' => []]); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); }
+        }
+        if ($day % 15 === 0 && $day > 0) { try { post_doc(['type' => 'payment_out', 'date' => $date, 'party_id' => $S[2]['id'], 'cashbox_id' => $box, 'amount' => 600000, 'account' => '2100', 'note' => 'پارەدانی بەشێک لە قەرز']); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); } }
+        // customers paying off debt
+        $owes = fn($pid) => (float)val("SELECT COALESCE(SUM(debit-credit),0) FROM journal WHERE company_id=? AND party_id=? AND account IN ('1300','1350')", [$company, $pid]);
+        if ($day % 3 === 2) { $cu = $C[mt_rand(0, 19)]; $ow = $owes($cu['id']); if ($ow >= 5000) try { post_doc(['type' => 'payment_in', 'date' => $date, 'party_id' => $cu['id'], 'cashbox_id' => mt_rand(0, 1) ? $box : $fib, 'amount' => round(min($ow, max(5000, $ow * mt_rand(40, 100) / 100)), -3) ?: $ow, 'account' => '1300', 'note' => 'وەرگرتنی قەرز']); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); } }
+        if ($day % 9 === 4) { $w = $wholesale[$day % 3]; $ow = $owes($w['id']); if ($ow >= 10000) try { post_doc(['type' => 'payment_in', 'date' => $date, 'party_id' => $w['id'], 'cashbox_id' => $fib, 'amount' => round($ow * 0.7, -3), 'account' => '1300', 'note' => 'پارەی هەفتانە']); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); } }
+        // monthly expenses (rent, generator, internet, salaries) and small daily costs
+        if ((int)date('j', strtotime($date)) === 1) {
+            foreach ([['6200', 1250000, 'کرێی مانگانەی دووکان'], ['6300', 225000, 'مۆلیدە (کارەبای ئەهلی)'], ['6300', 45000, 'ئینتەرنێت'], ['6100', 2550000, 'مووچەی کارمەندان'], ['6500', 150000, 'ڕیکلامی فەیسبووک و ئینستاگرام']] as [$acc, $amt, $note])
+                try { post_doc(['type' => 'expense', 'date' => $date, 'cashbox_id' => $box, 'amount' => $amt, 'account' => $acc, 'note' => $note]); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); }
+        }
+        if ($day % 7 === 3) { try { post_doc(['type' => 'expense', 'date' => $date, 'cashbox_id' => $box, 'amount' => 20000, 'account' => '6600', 'note' => 'گواستنەوە و بەنزین']); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); } }
     }
-    $iph = rec_get($ids['iPhone 16 Pro 256GB']);
-    $ser = val("SELECT serial FROM stock_moves WHERE company_id=? AND product_id=? AND qty>0 ORDER BY serial LIMIT 1", [$company, $iph['id']]);
-    post_doc(['type' => 'sale', 'warehouse_id' => $wh, 'party_id' => $c1['id'], 'lines' => [['product_id' => $iph['id'], 'qty' => 1, 'price' => $iph['price'], 'serials' => [$ser]]],
-        'payments' => [['cashbox_id' => $usdBox, 'amount' => 800, 'currency' => 'USD', 'method' => 'cash']], 'currency' => base_cur()]);
-    post_doc(['type' => 'expense', 'cashbox_id' => $box, 'amount' => 1500000, 'account' => '6200', 'note' => 'کرێی مانگانەی دووکان']);
-    post_doc(['type' => 'purchase', 'party_id' => $sup['id'], 'warehouse_id' => $wh, 'lines' => [['product_id' => $ids['کەیبڵی USB-C'], 'qty' => 50, 'price' => 2.2]], 'currency' => 'USD',
-        'landed' => [['label' => 'گەیاندن', 'amount' => 25000]], 'payments' => []]);
-    foreach ([['T1', 4], ['T2', 4], ['T3', 2], ['T4', 6], ['VIP', 8]] as [$t, $seats]) rec_save('table', ['name' => $t, 'seats' => $seats, 'area' => $t === 'VIP' ? 'VIP' : 'هۆڵ'], false);
-    foreach ([['ئاراس محەمەد', 'iPhone 13', 'شاشە شکاوە', 'in_progress'], ['شیلان عەلی', 'Samsung A54', 'باتری', 'received'], ['مارکێتی نەورۆز', 'HP LaserJet', 'کاغەز گیر دەخوات', 'ready']] as [$cn, $dev, $prob, $st])
-        rec_save('job', ['title' => $dev . ' — ' . $prob, 'kind' => 'repair', 'customer_name' => $cn, 'device' => $dev, 'problem' => $prob, 'status' => $st, 'estimate' => 45000, 'received_at' => today()], false);
-    rec_save('employee', ['name' => 'هێمن ئەحمەد', 'position' => 'کاشێر', 'salary' => 750000, 'phone' => '07505556677', 'hired_at' => '2025-02-01', 'status' => 'active'], false);
-    rec_save('employee', ['name' => 'ڕێبین کەریم', 'position' => 'تەکنیکار', 'salary' => 900000, 'phone' => '07507778899', 'hired_at' => '2024-09-15', 'status' => 'active'], false);
+    // a return and a voided invoice (shows in the anti-fraud log)
+    $rs = one("SELECT id, data FROM docs WHERE company_id=? AND type='sale' AND status='paid' ORDER BY date DESC LIMIT 1 OFFSET 5", [$company]);
+    if ($rs) { $dl = jdec($rs['data'])['lines'][0] ?? null; if ($dl) try { post_doc(['type' => 'sale_return', 'ref_id' => $rs['id'], 'warehouse_id' => $wh, 'lines' => [['product_id' => $dl['product_id'], 'qty' => 1, 'price' => $dl['price']]], 'payments' => [['cashbox_id' => $box, 'amount' => $dl['price'], 'currency' => base_cur()]], 'currency' => base_cur(), 'note' => 'کاڵاکە کاری نەدەکرد']); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); } }
+    $vd = val("SELECT id FROM docs WHERE company_id=? AND type='sale' AND status='paid' ORDER BY date DESC LIMIT 1 OFFSET 12", [$company]);
+    if ($vd) try { void_doc((string)$vd, 'هەڵەی کاشێر — دووجار تۆمارکرا'); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); }
+    // gold sale and a cafe/restaurant setup
+    $ring = rec_get($ids['ئەنگوستیلەی زێڕ ٢١']);
+    try { $gp = 4.2 * 128000 + 4.2 * 9000; post_doc(['type' => 'sale', 'date' => date('Y-m-d', strtotime('-3 days')), 'warehouse_id' => $wh, 'party_id' => $C[1]['id'], 'lines' => [['product_id' => $ring['id'], 'qty' => 1, 'price' => $gp, 'serials' => ['G21-0001']]], 'payments' => [['cashbox_id' => $box, 'amount' => $gp, 'currency' => base_cur()]], 'currency' => base_cur()]); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); }
+    // open quotes & orders, purchase order
+    try { post_doc(['type' => 'quote', 'party_id' => $wholesale[2]['id'], 'warehouse_id' => $wh, 'lines' => [['product_id' => $ids['Samsung Galaxy A56'], 'qty' => 5, 'price' => 520000], ['product_id' => $ids['AirPods Pro 2'], 'qty' => 3, 'price' => 300000]], 'currency' => base_cur(), 'note' => 'نرخ بۆ ماوەی ٧ ڕۆژ']); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); }
+    try { post_doc(['type' => 'order', 'party_id' => $wholesale[0]['id'], 'warehouse_id' => $wh, 'lines' => [['product_id' => $ids['برنجی تایلەندی ٥کگم'], 'qty' => 20, 'price' => 13400]], 'currency' => base_cur()]); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); }
+    try { post_doc(['type' => 'po', 'party_id' => $S[3]['id'], 'warehouse_id' => $wh, 'lines' => [['product_id' => $ids['iPhone 16 Pro 256GB'], 'qty' => 3, 'price' => 1500000], ['product_id' => $ids['Samsung Galaxy S25 Ultra'], 'qty' => 2, 'price' => 1560000]], 'currency' => base_cur()]); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); }
+    foreach ([['T1', 4], ['T2', 4], ['T3', 2], ['T4', 6], ['T5', 4], ['VIP', 8]] as [$t, $seats]) rec_save('table', ['name' => $t, 'seats' => $seats, 'area' => $t === 'VIP' ? 'VIP' : 'هۆڵ'], false);
+    foreach ([['ئاراس محەمەد', 'iPhone 13', 'شاشە شکاوە', 'in_progress', 85000], ['شیلان عەلی', 'Samsung A54', 'باتری', 'received', 35000], ['مارکێتی نەورۆز', 'HP LaserJet', 'کاغەز گیر دەخوات', 'ready', 25000], ['هاوکار ئەحمەد', 'MacBook Air', 'کیبۆرد کار ناکات', 'waiting_parts', 120000], ['ژیان عومەر', 'Xiaomi Note 12', 'سۆفتوێر', 'delivered', 15000]] as [$cn, $dev, $prob, $st, $est])
+        rec_save('job', ['title' => $dev . ' — ' . $prob, 'kind' => 'repair', 'customer_name' => $cn, 'device' => $dev, 'problem' => $prob, 'status' => $st, 'estimate' => $est, 'received_at' => date('Y-m-d', strtotime('-' . mt_rand(0, 6) . ' days'))], false);
+    foreach ([['هێمن ئەحمەد', 'کاشێر', 750000, '2025-02-01'], ['ڕێبین کەریم', 'تەکنیکاری مۆبایل', 900000, '2024-09-15'], ['سارا عەلی', 'بەڕێوەبەری فرۆشتن', 1100000, '2023-06-01'], ['کارزان یوسف', 'کۆگاوان', 650000, '2025-08-10'], ['دلنیا سەلام', 'ژمێریار', 950000, '2024-01-20'], ['ئەحمەد ڕەزا', 'گەیاندن', 600000, '2025-11-01']] as [$n2, $pos, $sal, $h])
+        rec_save('employee', ['name' => $n2, 'position' => $pos, 'salary' => $sal, 'phone' => '0750' . mt_rand(1000000, 9999999), 'hired_at' => $h, 'status' => 'active'], false);
     rec_save('property', ['name' => 'شوقەی ٣ ژوور - ئیمپایەر', 'kind' => 'apartment', 'city' => 'هەولێر', 'area_m2' => 160, 'price' => 185000, 'rent' => 1100, 'currency' => 'USD', 'status' => 'available'], false);
-    rec_save('lead', ['name' => 'کۆمپانیای دیلان', 'stage' => 'proposal', 'value' => 12000000, 'source' => 'Facebook', 'phone' => '07501239999'], false);
+    rec_save('property', ['name' => 'دووکان - شەقامی سالم', 'kind' => 'shop', 'city' => 'سلێمانی', 'area_m2' => 48, 'price' => 0, 'rent' => 900, 'currency' => 'USD', 'status' => 'rented'], false);
+    foreach ([['کۆمپانیای دیلان', 'proposal', 12000000, 'Facebook'], ['قوتابخانەی ئاسمان', 'new', 4500000, 'Instagram'], ['هۆتێلی ڕۆتانا', 'negotiation', 28000000, 'Referral'], ['مۆبایل زۆن', 'won', 6000000, 'WhatsApp']] as [$n3, $st, $v, $src])
+        rec_save('lead', ['name' => $n3, 'stage' => $st, 'value' => $v, 'source' => $src, 'phone' => '0750' . mt_rand(1000000, 9999999)], false);
     rec_save('giftcard', ['name' => 'GC-DEMO-0001', 'code' => 'GC-DEMO-0001', 'balance' => 0, 'active' => true], false);
+    try { post_doc(['type' => 'giftcard_issue', 'code' => 'GC-NEWROZ-2026', 'amount' => 50000, 'cashbox_id' => $box]); } catch (Throwable $e) { $GLOBALS["seed_errors"][] = $e->getMessage(); }
     rec_save('asset', ['name' => 'لاپتۆپی کاشێر', 'category' => 'IT', 'cost' => 1200000, 'purchase_date' => date('Y-m-01', strtotime('-3 months')), 'life_years' => 3, 'accumulated' => 0], false);
+    rec_save('asset', ['name' => 'ڕەفەی دووکان', 'category' => 'Furniture', 'cost' => 3500000, 'purchase_date' => date('Y-m-01', strtotime('-8 months')), 'life_years' => 5, 'accumulated' => 0], false);
     rec_save('promotion', ['name' => 'NEWROZ10', 'code' => 'NEWROZ10', 'kind' => 'pct', 'value' => 10, 'min_total' => 20000, 'active' => true], false);
-    Ctx::$company = $prev; Ctx::$user = $prevU; Ctx::$perms = $prevP;
+    rec_save('promotion', ['name' => 'WELCOME5K', 'code' => 'WELCOME5K', 'kind' => 'fixed', 'value' => 5000, 'min_total' => 50000, 'active' => true], false);
+    rec_save('installment', ['customer_name' => 'هاوکار ئەحمەد', 'name' => 'iPhone 15 — قیست', 'total' => 1080000, 'down' => 300000, 'months' => 6, 'monthly' => 130000, 'paid' => 2, 'status' => 'active', 'next_due' => date('Y-m-d', strtotime('+9 days'))], false);
+    // realistic timestamps: business hours 09:00–21:00 local (UTC+3), today's never in the future
+    $tz = (int)((new DateTimeZone(date_default_timezone_get()))->getOffset(new DateTime()) / 3600); $nowH = (int)gmdate('G');
+    foreach (all('SELECT id, date FROM docs WHERE company_id=?', [$company]) as $dr) {
+        $maxH = $dr['date'] === today() ? max(9 - $tz, min(21 - $tz, $nowH)) : 21 - $tz; $h = mt_rand(9 - $tz, max(9 - $tz, $maxH));
+        q('UPDATE docs SET created_at=? WHERE id=?', [$dr['date'] . sprintf(' %02d:%02d:%02d', max(0, $h), mt_rand(0, 59), mt_rand(0, 59)), $dr['id']]);
+    }
+    q('DELETE FROM meta WHERE k=?', ['demo_anchor:' . $company]); ins('meta', ['k' => 'demo_anchor:' . $company, 'v' => today()]);
+    Ctx::$company = $prev; Ctx::$user = $prevU; Ctx::$perms = $prevP; Ctx::$maxDiscount = $prevD;
 }

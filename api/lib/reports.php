@@ -139,7 +139,7 @@ function rpt_dashboard(): array {
     $sum = fn($from, $to) => (float)val("SELECT COALESCE(SUM(CASE WHEN type='sale' THEN total_base ELSE -total_base END),0) FROM docs WHERE company_id=? AND type IN ('sale','sale_return') AND status<>'void' AND date>=? AND date<=?", [cid(), $from, $to]);
     $series = []; for ($i = 13; $i >= 0; $i--) { $d = date('Y-m-d', strtotime("-$i days")); $series[$d] = 0; }
     foreach (all("SELECT date, SUM(CASE WHEN type='sale' THEN total_base ELSE -total_base END) v FROM docs WHERE company_id=? AND type IN ('sale','sale_return') AND status<>'void' AND date>=? GROUP BY date", [cid(), $d14]) as $r) $series[$r['date']] = r2((float)$r['v']);
-    $pl = rpt_pl($m0, $t);
+    $pl = rpt_pl(date('Y-m-d', strtotime('-29 days')), $t); // profit KPIs: rolling 30 days (a month-to-date P&L looks negative right after rent day)
     $stock = rpt_stock(); $low = array_values(array_filter($stock['rows'], fn($r) => $r['low']));
     $exp = rpt_batches((int)settings()['expiry_alert_days'])['rows'];
     $sales = rpt_sales($m0, $t);
@@ -157,10 +157,15 @@ function rpt_dashboard(): array {
     $dead = 0; foreach ($stock['rows'] as $r) if ($r['qty'] > 0 && !in_array($r['name'], $sold, true)) $dead++;
     if ($dead) $insights[] = ['level' => 'info', 'key' => 'ins_dead', 'n' => $dead];
     $openJobs = 0; foreach (rec_list('job') as $j) if (!in_array($j['status'] ?? '', ['delivered', 'cancelled'])) $openJobs++;
+    $y = date('Y-m-d', strtotime('-1 day')); $pm0 = date('Y-m-01', strtotime('first day of last month')); $pmT = date('Y-m-d', min(strtotime('last day of last month'), strtotime('-1 month')));
+    $hours = array_fill(0, 24, 0.0); $tz = (new DateTimeZone(date_default_timezone_get()))->getOffset(new DateTime()) / 3600;
+    foreach (all("SELECT created_at, total_base, type FROM docs WHERE company_id=? AND type IN ('sale','sale_return') AND status<>'void' AND date=?", [cid(), $t]) as $r) { $h = ((int)substr((string)$r['created_at'], 11, 2) + (int)$tz + 24) % 24; $hours[$h] += ($r['type'] === 'sale' ? 1 : -1) * (float)$r['total_base']; }
+    $todayN = (int)val("SELECT COUNT(*) FROM docs WHERE company_id=? AND type='sale' AND status<>'void' AND date=?", [cid(), $t]);
+    $customersN = (int)val("SELECT COUNT(DISTINCT party_id) FROM docs WHERE company_id=? AND type='sale' AND status<>'void' AND date>=? AND party_id IS NOT NULL", [cid(), $m0]);
     return ['today' => r2($sum($t, $t)), 'month' => r2($sum($m0, $t)), 'series' => $series, 'gross_profit' => can('cost.view') ? $pl['gross_profit'] : null, 'net_profit' => can('accounting.view') ? $pl['net_profit'] : null,
         'ar' => r2($ar), 'ap' => r2($ap), 'low_stock' => array_slice($low, 0, 8), 'low_count' => count($low), 'expiring' => array_slice($exp, 0, 8), 'expiring_count' => count($exp),
         'top' => array_slice($sales['by_product'], 0, 6), 'cash' => rpt_cash(), 'recent' => $recent, 'insights' => $insights, 'invoices_month' => $sales['invoices'], 'open_jobs' => $openJobs,
-        'by_category' => $sales['by_category'],
+        'by_category' => $sales['by_category'], 'by_payment' => $sales['by_payment'], 'yesterday' => r2($sum($y, $y)), 'prev_month' => r2($sum($pm0, $pmT)), 'hours' => array_map('r2', $hours), 'income_30' => can('accounting.view') || can('cost.view') ? r2((float)($pl['total_income'] ?? 0)) : null, 'today_count' => $todayN, 'customers_month' => $customersN,
         'setup' => ['products' => count($stock['rows']) + count(array_filter(rec_list('product'), fn($p) => in_array($p['type'] ?? '', ['service', 'recipe']))), 'customers' => count(rec_list('customer')) - 1, 'users' => (int)val("SELECT COUNT(*) FROM users WHERE username NOT LIKE 'pass:%'"),
             'sales' => (int)val("SELECT COUNT(*) FROM docs WHERE company_id=? AND type='sale'", [cid()]), 'rates' => (int)val('SELECT COUNT(*) FROM fx_rates WHERE company_id=?', [cid()]), 'branding' => (bool)(settings()['logo'] || settings()['phone']), 'passes' => (int)val('SELECT COUNT(*) FROM access_passes')]];
 }

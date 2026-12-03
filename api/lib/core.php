@@ -3,7 +3,7 @@
 // Kaya POS & ERP 21 AIO — core: config, DB, helpers, auth, permissions
 declare(strict_types=1);
 
-const KAYA_VERSION = '21.5.0';
+const KAYA_VERSION = '21.6.0';
 date_default_timezone_set('Asia/Baghdad');
 
 function cfg(string $k, $def = null) {
@@ -83,6 +83,18 @@ function can(string $p): bool { return in_array('*', Ctx::$perms, true) || in_ar
 function need(string $p): void { if (!can($p)) fail('permission_denied:' . $p, 403); }
 function cid(): string { return Ctx::$company; }
 
+/** password policy: ≥10 chars, letters + digits, not the username, not a common password */
+function pw_problem(string $pw, string $user = ''): ?string {
+    $min = 10; try { if (cid()) $min = max(10, (int)(settings()['min_password'] ?? 10)); } catch (Throwable $e) {}
+    if (mb_strlen($pw) < $min) return 'password_too_short:' . $min;
+    if (!preg_match('/\p{L}/u', $pw) || !preg_match('/\d/', $pw)) return 'password_needs_mix';
+    $l = mb_strtolower($pw);
+    if ($user !== '' && mb_strlen($user) >= 3 && str_contains($l, mb_strtolower($user))) return 'password_has_username';
+    foreach (['password', '12345678', 'qwerty', 'kaya1234', 'kaya12345', 'admin123', '11111111', 'iloveyou', 'abc12345', '123456789'] as $c) if (str_contains($l, $c)) return 'password_common';
+    return null;
+}
+function need_strong_pw(string $pw, string $user = ''): void { $e = pw_problem($pw, $user); if ($e) fail($e); }
+
 function audit(string $action, string $entity = '', string $ref = '', $detail = null): void {
     ins('audit', ['id' => uid(), 'company_id' => Ctx::$company ?: null, 'user_id' => Ctx::$user['id'] ?? null,
         'user_name' => Ctx::$user['name'] ?? null, 'action' => $action, 'entity' => $entity, 'ref' => $ref,
@@ -148,7 +160,7 @@ function default_settings(): array {
         'require_shift' => false, 'points_per' => 10000, 'industries' => ['retail'], 'primary_industry' => 'retail',
         'receipt_header' => '', 'receipt_footer' => 'سوپاس بۆ کڕینەکەت', 'receipt_width' => 80,
         'scale_prefix' => '21', 'scale_item_digits' => 5, 'scale_value_digits' => 5, 'scale_value_type' => 'weight',
-        'logo' => '', 'invoice_terms' => '', 'paper' => 'a4', 'print_powered' => true, 'print_dark' => false, 'owner_phone' => '', 'session_hours' => 12, 'idle_lock_minutes' => 0, 'min_password' => 8, 'pos_quick_cash' => [5000, 10000, 25000, 50000], 'pos_require_customer_over' => 0, 'pos_sound' => true, 'pos_auto_print' => true, 'show_usd_total' => true, 'receipt_show_barcode' => true, 'a4_signatures' => true, 'wa_invoice' => '', 'wa_debt' => '', 'default_price_currency' => '', 'demo_presets' => [180, 1440, 4320], 'receipt_logo' => true, 'custom_fields' => new stdClass(), 'gold_rates' => ['24' => 0, '22' => 0, '21' => 0, '18' => 0], 'fx_board' => [],
+        'logo' => '', 'invoice_terms' => '', 'pos_style' => 'modern', 'pos_side' => 'end', 'dash_style' => 'executive', 'default_theme' => '', 'paper' => 'a4', 'print_powered' => true, 'print_dark' => false, 'owner_phone' => '', 'session_hours' => 12, 'idle_lock_minutes' => 0, 'min_password' => 8, 'pos_quick_cash' => [5000, 10000, 25000, 50000], 'pos_require_customer_over' => 0, 'pos_sound' => true, 'pos_auto_print' => true, 'show_usd_total' => true, 'receipt_show_barcode' => true, 'a4_signatures' => true, 'wa_invoice' => '', 'wa_debt' => '', 'default_price_currency' => '', 'demo_presets' => [180, 1440, 4320], 'receipt_logo' => true, 'custom_fields' => new stdClass(), 'gold_rates' => ['24' => 0, '22' => 0, '21' => 0, '18' => 0], 'fx_board' => [],
         'service_charge_pct' => 0, 'expiry_alert_days' => 60, 'brand_color' => '#b87333', 'company_display' => '',
         'phone' => '', 'address' => '', 'public_catalog' => false, 'numbering' => [],
     ];

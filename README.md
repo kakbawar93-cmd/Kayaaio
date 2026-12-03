@@ -1,6 +1,6 @@
 # Kaya POS & ERP 21 AIO — v21.3.0
 
-All-in-one POS + ERP for 22 business types, on one connected database.
+All-in-one POS + ERP for 21+ business types, on one connected database.
 Kurdish Sorani, Kurdish Badini, Arabic and English, with full RTL and LTR support. Built by KayaPC (kayapc.org).
 
 ---
@@ -53,7 +53,7 @@ assets/js/pos.js           POS, payments, holds, tables/kitchen, shifts, receipt
 assets/js/docs.js          documents: lists, editor, A4 print, void, convert, return
 assets/js/masters.js       master data, products, parties, stock, counts, labels, CRM, HR
 assets/js/finance.js       cash/banks, FX desk, COA, journal, ledger, P&L, BS, TB, aging, integrity
-assets/js/industry.js      22 industry packages, jobs/repairs board, KDS, gold desk, PC builder, parts finder
+assets/js/industry.js      21+ industry packages, jobs/repairs board, KDS, gold desk, PC builder, parts finder
 assets/js/admin.js         passes, users, roles, sessions, audit, settings, companies, backup
 api/index.php              JSON API — every permission enforced server-side
 api/lib/core.php           DB (SQLite/MySQL via PDO), auth, sessions, RBAC, settings, records
@@ -140,6 +140,13 @@ Change them in **Admin → Roles** (permission matrix and max discount %).
   - Sales analytics now has a by-customer view.
 
 **21.1.1** — self-hosted fonts (no Google requests, fully offline), owner can **reset the demo company** (Admin → Companies) between client demos, exact IQD amount in the pay screen, gold items priced from the daily rate in the invoice editor, expired sessions cleaned on login, a revoked pass now shows the "access ended" screen.
+
+### 21.6.0
+- Login text: "21+ business types". Stronger security: 10+ character password policy with strength meter and generator, owner password recovery with a new high-entropy setup key, weak-password warning, 12-character demo passwords, audit index for brute-force checks, gzip API responses.
+- Styles: 16 theme identities (5 new), 5 POS styles (Modern, Touch, Scan-first, List, Night) with left/right cart, 4 dashboard layouts (Executive, Analytics, Compact, Focus), first-run style wizard, company defaults in Settings → Look.
+- Dashboard: comparisons vs yesterday and last month, sales by hour, payment and category mix, clickable KPIs, rolling 30-day profit.
+- Demo: realistic Kurdistan store with 45 days of history (≈950 sales, cash/FIB/ZainCash/USD/credit, wholesale, phones with IMEI, purchases, expenses, debts, returns, a voided invoice, quotes, jobs, employees), second branch, demo stays current every day; welcome guide for demo visitors.
+- Help centre: searchable guides in Sorani, Arabic and English, shortcuts and FAQ.
 
 ### 21.5.0
 - Mobile: the login screen no longer overflows on phones; hardened layout for Safari/iOS, Android Chrome, Samsung Internet and Firefox (no zoom-on-focus, safe areas, fallbacks for older Safari colours), PNG app icons for iPhone/Android home screens.

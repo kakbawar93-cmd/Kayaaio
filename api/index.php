@@ -10,6 +10,7 @@ require __DIR__ . '/lib/engine.php';
 require __DIR__ . '/lib/reports.php';
 require __DIR__ . '/lib/schema.php';
 
+if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && str_contains((string)($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''), 'gzip')) ob_start('ob_gzhandler');
 header('Content-Type: application/json; charset=utf-8');
 kaya_license_gate();
 header('X-Content-Type-Options: nosniff');
@@ -20,6 +21,14 @@ $r = (string)($_GET['r'] ?? '');
 $in = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
 $in = array_merge($_GET, $in);
 
+/** 12-char demo password: upper + lower + digits, no look-alike characters, split for easy reading (Abcd-ef23-Gh45) */
+function demo_password(): string {
+    $sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghjkmnpqrstuvwxyz', '23456789']; $all = implode('', $sets); $c = [];
+    foreach ($sets as $set) $c[] = $set[random_int(0, strlen($set) - 1)];
+    while (count($c) < 12) $c[] = $all[random_int(0, strlen($all) - 1)];
+    for ($i = count($c) - 1; $i > 0; $i--) { $j = random_int(0, $i); [$c[$i], $c[$j]] = [$c[$j], $c[$i]]; }
+    $s = implode('', $c); return substr($s, 0, 4) . '-' . substr($s, 4, 4) . '-' . substr($s, 8, 4);
+}
 function pass_user(array $p): string {
     if ($p['user_id']) return $p['user_id'];
     $uid = uid();
@@ -38,13 +47,23 @@ try {
             $brand = null;
             if (installed()) { $co = one('SELECT id, name FROM companies WHERE is_demo=0 ORDER BY created_at LIMIT 1'); if ($co) { $s = settings($co['id']); $brand = ['name' => $s['company_display'] ?: $co['name'], 'logo' => $s['logo'], 'color' => $s['brand_color'], 'phone' => $s['phone']]; } }
             out(['installed' => installed(), 'version' => KAYA_VERSION, 'owner' => KAYA_OWNER, 'driver' => cfg('db_driver'), 'needs_key' => cfg('setup_key_hash', 'x') !== '', 'brand' => $brand]);
+        case 'recover': // owner password reset with the private setup key (for a forgotten owner password)
+            $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+            if ((int)val("SELECT COUNT(*) FROM audit WHERE action='recover_failed' AND ip=? AND at>?", [$ip, gmdate('Y-m-d H:i:s', time() - 3600)]) >= 5) fail('too_many_attempts', 429);
+            $kh = (string)cfg('setup_key_hash', '723147d3b8e73acfa9e3636037837e07c7aac8da08cd5a3e967a94d3e23dd59a');
+            $u = one("SELECT * FROM users WHERE username=? AND role_id='owner'", [trim((string)($in['username'] ?? ''))]);
+            if ($kh === '' || !hash_equals($kh, hash('sha256', trim((string)($in['setup_key'] ?? '')))) || !$u) { audit('recover_failed', 'user', (string)($in['username'] ?? '')); fail('recover_invalid', 403); }
+            need_strong_pw((string)($in['password'] ?? ''), $u['username']);
+            q('UPDATE users SET pass_hash=?, failed=0, active=1 WHERE id=?', [password_hash((string)$in['password'], PASSWORD_DEFAULT), $u['id']]);
+            q('DELETE FROM sessions WHERE user_id=?', [$u['id']]); q('DELETE FROM meta WHERE k=?', ['weakpw:' . $u['id']]);
+            Ctx::$user = $u; audit('owner_recovered', 'user', $u['id']); out(true);
         case 'install':
             if (installed()) fail('already_installed', 409); // never re-asks for a first admin once users exist
             // the public installer needs the setup key (only its SHA-256 is stored here) — override with 'setup_key_hash' in config.php or '' to disable
-            $kh = (string)cfg('setup_key_hash', 'c6542397bc04ec1e0a82a83b8214296b602e04f0f19f08f7eb1d8a08d9fcf05e');
+            $kh = (string)cfg('setup_key_hash', '723147d3b8e73acfa9e3636037837e07c7aac8da08cd5a3e967a94d3e23dd59a');
             if ($kh !== '' && !hash_equals($kh, hash('sha256', trim((string)($in['setup_key'] ?? ''))))) fail('setup_key_invalid', 403);
             $u = trim((string)($in['username'] ?? '')); $pw = (string)($in['password'] ?? '');
-            if (strlen($u) < 3 || strlen($pw) < 8) fail('weak_credentials');
+            if (strlen($u) < 3) fail('weak_credentials'); need_strong_pw($pw, $u);
             db()->beginTransaction();
             seed_roles();
             $inds = array_values(array_intersect((array)($in['industries'] ?? ['retail']), array_keys(INDUSTRIES))) ?: ['retail'];
@@ -86,6 +105,7 @@ try {
                 audit('login_failed', 'user', (string)($in['username'] ?? '')); fail('login_invalid', 401);
             }
             q('UPDATE users SET last_login=?, failed=0 WHERE id=?', [now(), $u['id']]);
+            q('DELETE FROM meta WHERE k=?', ['weakpw:' . $u['id']]); if (pw_problem((string)$in['password'], $u['username'])) ins('meta', ['k' => 'weakpw:' . $u['id'], 'v' => '1']);
             q('DELETE FROM sessions WHERE expires_at<?', [now()]);
             Ctx::$user = $u; $sess = create_session($u); Ctx::$company = val('SELECT company_id FROM sessions WHERE token_hash=?', [hash('sha256', $sess['token'])]);
             audit('login', 'user', $u['id']);
@@ -131,7 +151,7 @@ try {
             out(['user' => user_public(Ctx::$user), 'perms' => Ctx::$perms, 'max_discount' => Ctx::$maxDiscount, 'company' => cid(), 'companies' => $companies,
                 'settings' => settings(), 'branches' => rec_list('branch'), 'warehouses' => rec_list('warehouse'), 'cashboxes' => rec_list('cashbox'),
                 'accounts' => all('SELECT code, name, name_en, type, parent FROM accounts WHERE company_id=? ORDER BY code', [cid()]), 'rates' => $rates,
-                'session_expires' => Ctx::$session['expires_at'], 'server_time' => now(), 'pass' => $pass, 'version' => KAYA_VERSION,
+                'session_expires' => Ctx::$session['expires_at'], 'weak_password' => (bool)val('SELECT 1 FROM meta WHERE k=?', ['weakpw:' . Ctx::$user['id']]), 'server_time' => now(), 'pass' => $pass, 'version' => KAYA_VERSION,
                 'shift' => one("SELECT id, opened_at, opening FROM shifts WHERE company_id=? AND user_id=? AND status='open'", [cid(), Ctx::$user['id']])]);
         case 'switch_company':
             $c = (string)$in['company'];
@@ -154,7 +174,8 @@ try {
                 'schema' => val("SELECT v FROM meta WHERE k='schema_version'"), 'queue_api' => 'sync+changes', 'owner' => KAYA_OWNER]);
         case 'me_password':
             if (Ctx::$session['pass_id']) fail('permission_denied', 403);
-            if (!password_verify((string)$in['old'], Ctx::$user['pass_hash']) || strlen((string)$in['new']) < 8) fail('password_invalid');
+            if (!password_verify((string)$in['old'], Ctx::$user['pass_hash'])) fail('password_invalid'); need_strong_pw((string)$in['new'], Ctx::$user['username']);
+            q('DELETE FROM meta WHERE k=?', ['weakpw:' . Ctx::$user['id']]);
             q('UPDATE users SET pass_hash=? WHERE id=?', [password_hash((string)$in['new'], PASSWORD_DEFAULT), Ctx::$user['id']]); audit('password_change', 'user', Ctx::$user['id']); out(true);
 
         // ---------- master data ----------
@@ -327,7 +348,7 @@ try {
             if (!one('SELECT 1 FROM roles WHERE id=?', [(string)$d['role_id']])) fail('role_invalid');
             if ($d['role_id'] === 'owner' && !in_array('*', Ctx::$perms, true)) fail('permission_denied', 403);
             $row = ['name' => (string)$d['name'], 'role_id' => (string)$d['role_id'], 'company_ids' => jd(array_values((array)($d['company_ids'] ?? [cid()]))), 'lang' => (string)($d['lang'] ?? 'ckb'), 'active' => !empty($d['active']) ? 1 : 0];
-            if (!empty($d['password'])) { if (strlen((string)$d['password']) < max(6, (int)settings()['min_password'])) fail('weak_password'); $row['pass_hash'] = password_hash((string)$d['password'], PASSWORD_DEFAULT); }
+            if (!empty($d['password'])) { need_strong_pw((string)$d['password'], (string)($d['username'] ?? '')); $row['pass_hash'] = password_hash((string)$d['password'], PASSWORD_DEFAULT); }
             if ($id) { if ($id === Ctx::$user['id'] && !$row['active']) fail('cannot_disable_self'); upd('users', $row, 'id=?', [$id]); if (!$row['active']) q('DELETE FROM sessions WHERE user_id=?', [$id]); }
             else { if (empty($d['password'])) fail('password_required'); if (one('SELECT 1 FROM users WHERE username=?', [(string)$d['username']])) fail('username_taken');
                 $id = uid(); ins('users', array_merge($row, ['id' => $id, 'username' => trim((string)$d['username']), 'created_at' => now(), 'failed' => 0])); }
@@ -360,8 +381,8 @@ try {
             $alpha = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; $low = 'abcdefghjkmnpqrstuvwxyz23456789';
             for ($n = 0; $n < $count; $n++) {
                 $code = ''; for ($i = 0; $i < 10; $i++) $code .= $alpha[random_int(0, strlen($alpha) - 1)]; $code = substr($code, 0, 5) . '-' . substr($code, 5);
-                $un = 'demo-'; for ($i = 0; $i < 5; $i++) $un .= $low[random_int(0, strlen($low) - 1)];
-                $pw = ''; for ($i = 0; $i < 8; $i++) $pw .= $low[random_int(0, strlen($low) - 1)];
+                do { $un = 'demo-'; for ($i = 0; $i < 6; $i++) $un .= $low[random_int(0, strlen($low) - 1)]; } while (val('SELECT 1 FROM access_passes WHERE username=?', [$un]));
+                $pw = demo_password();
                 $label = trim((string)($in['label'] ?? '')); if ($count > 1) $label = ($label ?: 'Demo') . ' #' . ($n + 1);
                 $id = uid();
                 ins('access_passes', ['id' => $id, 'code' => $code, 'label' => $label, 'role_id' => $role, 'company_id' => $co, 'minutes' => $min, 'start_on_use' => $startOnUse,
@@ -378,7 +399,7 @@ try {
             audit('pass_end_all', 'pass', '', ['count' => $n]); out(['ended' => $n]);
         case 'pass_reset_password':
             need('admin.passes');
-            $low = 'abcdefghjkmnpqrstuvwxyz23456789'; $pw = ''; for ($i = 0; $i < 8; $i++) $pw .= $low[random_int(0, strlen($low) - 1)];
+            $pw = demo_password();
             q('UPDATE access_passes SET pass_hash=? WHERE id=?', [password_hash($pw, PASSWORD_DEFAULT), (string)$in['id']]);
             audit('pass_reset_password', 'pass', (string)$in['id']); out(['password' => $pw]);
         case 'pass_revoke':
@@ -425,14 +446,7 @@ try {
         case 'demo_reset':
             if (!in_array('*', Ctx::$perms, true)) fail('permission_denied', 403);
             $co = one('SELECT * FROM companies WHERE id=? AND is_demo=1', [(string)$in['company_id']]); if (!$co) fail('not_demo_company');
-            db()->beginTransaction();
-            try {
-                foreach (['records', 'accounts', 'docs', 'stock_moves', 'item_costs', 'journal', 'cash_moves', 'fx_positions', 'fx_rates', 'shifts'] as $t) q("DELETE FROM $t WHERE company_id=?", [$co['id']]);
-                q("DELETE FROM meta WHERE k=? OR k LIKE ?", ['settings:' . $co['id'], 'seq:' . $co['id'] . ':%']);
-                create_company($co['name'], 'IQD', true, array_keys(INDUSTRIES), $co['id']);
-                seed_demo($co['id'], Ctx::$user['id']);
-                db()->commit();
-            } catch (Throwable $e) { db()->rollBack(); throw $e; }
+            reseed_demo($co, Ctx::$user['id']);
             audit('demo_reset', 'company', $co['id']); out(true);
         case 'backup':
             need('admin.backup');
