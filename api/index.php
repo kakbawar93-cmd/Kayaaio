@@ -15,6 +15,14 @@ $r = (string)($_GET['r'] ?? '');
 $in = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
 $in = array_merge($_GET, $in);
 
+function pass_user(array $p): string {
+    if ($p['user_id']) return $p['user_id'];
+    $uid = uid();
+    ins('users', ['id' => $uid, 'username' => 'pass:' . $p['code'], 'name' => '🎟 ' . ($p['label'] ?: ($p['username'] ?: $p['code'])), 'pass_hash' => '!', 'role_id' => $p['role_id'],
+        'company_ids' => jd([$p['company_id']]), 'lang' => 'ckb', 'active' => 1, 'created_at' => now(), 'failed' => 0]);
+    q('UPDATE access_passes SET user_id=? WHERE id=?', [$uid, $p['id']]);
+    return $uid;
+}
 function out($data): void { echo json_encode(['ok' => true, 'data' => $data], JSON_UNESCAPED_UNICODE); exit; }
 
 try {
@@ -50,7 +58,22 @@ try {
             db()->commit();
             out($sess);
         case 'login':
-            $u = one('SELECT * FROM users WHERE username=?', [trim((string)($in['username'] ?? ''))]);
+            $uname = trim((string)($in['username'] ?? ''));
+            if (preg_match('/^demo-[a-z0-9]+$/i', $uname)) { // one-click demo credentials
+                $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+                if ((int)val("SELECT COUNT(*) FROM audit WHERE action='login_failed' AND ip=? AND at>?", [$ip, gmdate('Y-m-d H:i:s', time() - 600)]) >= 8) fail('too_many_attempts', 429);
+                $p = one('SELECT * FROM access_passes WHERE username=?', [strtolower($uname)]);
+                if (!$p || !$p['pass_hash'] || !password_verify((string)($in['password'] ?? ''), $p['pass_hash'])) { audit('login_failed', 'pass', $uname); fail('login_invalid', 401); }
+                if ($p['revoked'] || ($p['expires_at'] && $p['expires_at'] < now())) fail('pass_ended', 401);
+                if (!$p['first_used_at']) { $exp = $p['start_on_use'] || !$p['expires_at'] ? gmdate('Y-m-d H:i:s', time() + 60 * (int)$p['minutes']) : $p['expires_at']; q('UPDATE access_passes SET expires_at=?, first_used_at=? WHERE id=?', [$exp, now(), $p['id']]); $p['expires_at'] = $exp; }
+                if ((int)val('SELECT COUNT(*) FROM sessions WHERE pass_id=? AND expires_at>?', [$p['id'], now()]) >= max(1, (int)$p['max_uses'])) fail('pass_device_limit', 401);
+                $p['user_id'] = pass_user($p);
+                q('UPDATE access_passes SET uses=uses+1 WHERE id=?', [$p['id']]);
+                Ctx::$user = one('SELECT * FROM users WHERE id=?', [$p['user_id']]); Ctx::$company = $p['company_id'];
+                audit('pass_login', 'pass', $p['id'], ['label' => $p['label'], 'via' => 'credentials']);
+                out(create_session(Ctx::$user, $p, $p['company_id']));
+            }
+            $u = one('SELECT * FROM users WHERE username=?', [$uname]);
             $ip = $_SERVER['REMOTE_ADDR'] ?? '';
             $recent = (int)val("SELECT COUNT(*) FROM audit WHERE action='login_failed' AND ip=? AND at>?", [$ip, gmdate('Y-m-d H:i:s', time() - 600)]);
             if ($recent >= 8) fail('too_many_attempts', 429);
@@ -73,12 +96,7 @@ try {
             if (!$p['expires_at'] || $p['start_on_use']) {
                 if (!$p['first_used_at']) { $exp = gmdate('Y-m-d H:i:s', time() + 60 * (int)$p['minutes']); q('UPDATE access_passes SET expires_at=?, first_used_at=? WHERE id=?', [$exp, now(), $p['id']]); $p['expires_at'] = $exp; }
             }
-            if (!$p['user_id']) {
-                $uid = uid();
-                ins('users', ['id' => $uid, 'username' => 'pass:' . $p['code'], 'name' => '🎟 ' . ($p['label'] ?: $p['code']), 'pass_hash' => '!', 'role_id' => $p['role_id'],
-                    'company_ids' => jd([$p['company_id']]), 'lang' => 'ckb', 'active' => 1, 'created_at' => now(), 'failed' => 0]);
-                q('UPDATE access_passes SET user_id=? WHERE id=?', [$uid, $p['id']]); $p['user_id'] = $uid;
-            }
+            $p['user_id'] = pass_user($p);
             q('UPDATE access_passes SET uses=uses+1 WHERE id=?', [$p['id']]);
             $u = one('SELECT * FROM users WHERE id=?', [$p['user_id']]);
             Ctx::$user = $u; Ctx::$company = $p['company_id'];
@@ -117,6 +135,15 @@ try {
             q('UPDATE sessions SET company_id=? WHERE token_hash=?', [$c, Ctx::$session['token_hash']]);
             $k = 'lastco:' . Ctx::$user['id']; if (val('SELECT 1 FROM meta WHERE k=?', [$k])) q('UPDATE meta SET v=? WHERE k=?', [$c, $k]); else ins('meta', ['k' => $k, 'v' => $c]);
             out(true);
+        case 'verify_password':
+            if (Ctx::$session['pass_id']) out(true);
+            if (!password_verify((string)($in['password'] ?? ''), Ctx::$user['pass_hash'])) { audit('unlock_failed', 'user', Ctx::$user['id']); fail('login_invalid', 401); }
+            out(true);
+        case 'system_info':
+            need('admin.settings');
+            out(['version' => KAYA_VERSION, 'php' => PHP_VERSION, 'driver' => cfg('db_driver'), 'db_size' => cfg('db_driver') === 'sqlite' && is_file(cfg('db_path')) ? filesize(cfg('db_path')) : null,
+                'counts' => ['docs' => (int)val('SELECT COUNT(*) FROM docs WHERE company_id=?', [cid()]), 'products' => (int)val("SELECT COUNT(*) FROM records WHERE company_id=? AND entity='product' AND deleted=0", [cid()]), 'customers' => (int)val("SELECT COUNT(*) FROM records WHERE company_id=? AND entity='customer' AND deleted=0", [cid()]), 'users' => (int)val("SELECT COUNT(*) FROM users WHERE username NOT LIKE 'pass:%'"), 'sessions' => (int)val('SELECT COUNT(*) FROM sessions WHERE expires_at>?', [now()]), 'audit' => (int)val('SELECT COUNT(*) FROM audit')],
+                'server_time' => now(), 'timezone' => date_default_timezone_get()]);
         case 'me_password':
             if (Ctx::$session['pass_id']) fail('permission_denied', 403);
             if (!password_verify((string)$in['old'], Ctx::$user['pass_hash']) || strlen((string)$in['new']) < 8) fail('password_invalid');
@@ -277,7 +304,7 @@ try {
             if (!one('SELECT 1 FROM roles WHERE id=?', [(string)$d['role_id']])) fail('role_invalid');
             if ($d['role_id'] === 'owner' && !in_array('*', Ctx::$perms, true)) fail('permission_denied', 403);
             $row = ['name' => (string)$d['name'], 'role_id' => (string)$d['role_id'], 'company_ids' => jd(array_values((array)($d['company_ids'] ?? [cid()]))), 'lang' => (string)($d['lang'] ?? 'ckb'), 'active' => !empty($d['active']) ? 1 : 0];
-            if (!empty($d['password'])) { if (strlen((string)$d['password']) < 8) fail('weak_password'); $row['pass_hash'] = password_hash((string)$d['password'], PASSWORD_DEFAULT); }
+            if (!empty($d['password'])) { if (strlen((string)$d['password']) < max(6, (int)settings()['min_password'])) fail('weak_password'); $row['pass_hash'] = password_hash((string)$d['password'], PASSWORD_DEFAULT); }
             if ($id) { if ($id === Ctx::$user['id'] && !$row['active']) fail('cannot_disable_self'); upd('users', $row, 'id=?', [$id]); if (!$row['active']) q('DELETE FROM sessions WHERE user_id=?', [$id]); }
             else { if (empty($d['password'])) fail('password_required'); if (one('SELECT 1 FROM users WHERE username=?', [(string)$d['username']])) fail('username_taken');
                 $id = uid(); ins('users', array_merge($row, ['id' => $id, 'username' => trim((string)$d['username']), 'created_at' => now(), 'failed' => 0])); }
@@ -294,26 +321,43 @@ try {
             audit('role_save', 'role', $id, ['perms' => count($perms)]); out(true);
         case 'passes':
             need('admin.passes');
-            $rows = all('SELECT p.*, c.name company_name, r.name role_name FROM access_passes p LEFT JOIN companies c ON c.id=p.company_id LEFT JOIN roles r ON r.id=p.role_id ORDER BY p.created_at DESC LIMIT 300');
+            $rows = all('SELECT p.id, p.code, p.label, p.role_id, p.company_id, p.minutes, p.start_on_use, p.expires_at, p.max_uses, p.uses, p.revoked, p.created_at, p.first_used_at, p.username, p.note, c.name company_name, r.name role_name FROM access_passes p LEFT JOIN companies c ON c.id=p.company_id LEFT JOIN roles r ON r.id=p.role_id ORDER BY p.created_at DESC LIMIT 300');
             foreach ($rows as &$x) { $x['active_sessions'] = $x['revoked'] ? 0 : (int)val('SELECT COUNT(*) FROM sessions WHERE pass_id=? AND expires_at>?', [$x['id'], now()]);
                 $x['state'] = $x['revoked'] ? 'revoked' : ($x['expires_at'] && $x['expires_at'] < now() ? 'expired' : ($x['first_used_at'] ? 'active' : 'unused')); }
             out(['passes' => $rows, 'server_time' => now()]);
         case 'pass_create':
             need('admin.passes');
-            $min = max(5, min(60 * 24 * 30, (int)($in['minutes'] ?? 180)));
+            $min = max(5, min(60 * 24 * 60, (int)($in['minutes'] ?? 180)));
             $role = (string)($in['role_id'] ?? 'demo'); if ($role === 'owner') fail('owner_not_allowed_for_pass');
             if (!one('SELECT 1 FROM roles WHERE id=?', [$role])) fail('role_invalid');
             $co = (string)($in['company_id'] ?? cid());
-            $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; $code = '';
-            for ($i = 0; $i < 10; $i++) $code .= $alphabet[random_int(0, strlen($alphabet) - 1)];
-            $code = substr($code, 0, 5) . '-' . substr($code, 5);
-            $startOnUse = !empty($in['start_on_use']) ? 1 : 0;
-            $id = uid();
-            ins('access_passes', ['id' => $id, 'code' => $code, 'label' => (string)($in['label'] ?? ''), 'role_id' => $role, 'company_id' => $co, 'minutes' => $min, 'start_on_use' => $startOnUse,
-                'expires_at' => $startOnUse ? null : gmdate('Y-m-d H:i:s', time() + 60 * $min), 'max_uses' => max(1, (int)($in['max_uses'] ?? 1)), 'uses' => 0, 'revoked' => 0,
-                'created_by' => Ctx::$user['id'], 'created_at' => now(), 'first_used_at' => null, 'user_id' => null]);
-            audit('pass_create', 'pass', $id, ['label' => $in['label'] ?? '', 'minutes' => $min, 'role' => $role]);
-            out(['id' => $id, 'code' => $code]);
+            $count = max(1, min(25, (int)($in['count'] ?? 1)));
+            $startOnUse = !array_key_exists('start_on_use', $in) || !empty($in['start_on_use']) ? 1 : 0;
+            $made = [];
+            $alpha = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; $low = 'abcdefghjkmnpqrstuvwxyz23456789';
+            for ($n = 0; $n < $count; $n++) {
+                $code = ''; for ($i = 0; $i < 10; $i++) $code .= $alpha[random_int(0, strlen($alpha) - 1)]; $code = substr($code, 0, 5) . '-' . substr($code, 5);
+                $un = 'demo-'; for ($i = 0; $i < 5; $i++) $un .= $low[random_int(0, strlen($low) - 1)];
+                $pw = ''; for ($i = 0; $i < 8; $i++) $pw .= $low[random_int(0, strlen($low) - 1)];
+                $label = trim((string)($in['label'] ?? '')); if ($count > 1) $label = ($label ?: 'Demo') . ' #' . ($n + 1);
+                $id = uid();
+                ins('access_passes', ['id' => $id, 'code' => $code, 'label' => $label, 'role_id' => $role, 'company_id' => $co, 'minutes' => $min, 'start_on_use' => $startOnUse,
+                    'expires_at' => $startOnUse ? null : gmdate('Y-m-d H:i:s', time() + 60 * $min), 'max_uses' => max(1, min(10, (int)($in['max_uses'] ?? 2))), 'uses' => 0, 'revoked' => 0,
+                    'created_by' => Ctx::$user['id'], 'created_at' => now(), 'first_used_at' => null, 'user_id' => null, 'username' => $un, 'pass_hash' => password_hash($pw, PASSWORD_DEFAULT), 'note' => mb_substr((string)($in['note'] ?? ''), 0, 250)]);
+                $made[] = ['id' => $id, 'code' => $code, 'username' => $un, 'password' => $pw, 'label' => $label, 'minutes' => $min, 'expires_at' => $startOnUse ? null : gmdate('Y-m-d H:i:s', time() + 60 * $min)];
+            }
+            audit('pass_create', 'pass', $made[0]['id'], ['label' => $in['label'] ?? '', 'minutes' => $min, 'role' => $role, 'count' => $count]);
+            out(count($made) === 1 ? $made[0] : ['bulk' => $made]);
+        case 'pass_end_all':
+            need('admin.passes');
+            $n = (int)val("SELECT COUNT(*) FROM access_passes WHERE revoked=0 AND (expires_at IS NULL OR expires_at>?)", [now()]);
+            q("UPDATE access_passes SET revoked=1 WHERE revoked=0 AND (expires_at IS NULL OR expires_at>?)", [now()]);
+            audit('pass_end_all', 'pass', '', ['count' => $n]); out(['ended' => $n]);
+        case 'pass_reset_password':
+            need('admin.passes');
+            $low = 'abcdefghjkmnpqrstuvwxyz23456789'; $pw = ''; for ($i = 0; $i < 8; $i++) $pw .= $low[random_int(0, strlen($low) - 1)];
+            q('UPDATE access_passes SET pass_hash=? WHERE id=?', [password_hash($pw, PASSWORD_DEFAULT), (string)$in['id']]);
+            audit('pass_reset_password', 'pass', (string)$in['id']); out(['password' => $pw]);
         case 'pass_revoke':
             need('admin.passes');
             q('UPDATE access_passes SET revoked=1 WHERE id=?', [(string)$in['id']]); // sessions end on their next request with 'pass_ended'
@@ -327,7 +371,7 @@ try {
             audit('pass_extend', 'pass', $p['id'], ['minutes' => $in['minutes']]); out(true);
         case 'sessions':
             need('admin.users');
-            out(all('SELECT s.token_hash, s.user_id, s.pass_id, s.company_id, s.expires_at, s.created_at, s.last_seen, s.ip, s.ua, u.name, u.username FROM sessions s LEFT JOIN users u ON u.id=s.user_id WHERE s.expires_at>? ORDER BY s.last_seen DESC', [now()]));
+            out(all('SELECT s.token_hash, s.user_id, s.pass_id, s.company_id, s.expires_at, s.created_at, s.last_seen, s.ip, s.ua, u.name, u.username, p.label pass_label, p.revoked pass_revoked FROM sessions s LEFT JOIN users u ON u.id=s.user_id LEFT JOIN access_passes p ON p.id=s.pass_id WHERE s.expires_at>? ORDER BY s.last_seen DESC', [now()]));
         case 'session_kill':
             need('admin.users');
             if (!empty($in['user_id'])) q('DELETE FROM sessions WHERE user_id=?', [(string)$in['user_id']]); else q('DELETE FROM sessions WHERE token_hash=?', [(string)$in['token_hash']]);
@@ -344,6 +388,9 @@ try {
             $d = (array)$in['data']; unset($d['base_currency']);
             if (isset($d['logo']) && strlen((string)$d['logo']) > 400000) fail('logo_too_large');
             if (isset($d['brand_color']) && !preg_match('/^#[0-9a-f]{6}$/i', (string)$d['brand_color'])) unset($d['brand_color']);
+            foreach (['session_hours' => [1, 720], 'idle_lock_minutes' => [0, 240], 'min_password' => [6, 64], 'pos_require_customer_over' => [0, 1e12]] as $k => [$lo, $hi]) if (isset($d[$k])) $d[$k] = max($lo, min($hi, (float)$d[$k]));
+            foreach (['pos_quick_cash', 'demo_presets'] as $k) if (isset($d[$k])) $d[$k] = array_values(array_slice(array_filter(array_map('floatval', (array)$d[$k]), fn($v) => $v > 0), 0, 8));
+            if (isset($d['numbering'])) $d['numbering'] = (object)array_map(fn($v) => substr(preg_replace('/[^A-Za-z0-9\-_\/]/', '', (string)$v), 0, 12), array_filter((array)$d['numbering']));
             if (isset($d['industries'])) $d['industries'] = array_values(array_intersect((array)$d['industries'], array_keys(INDUSTRIES)));
             set_settings($d); audit('settings', 'settings', cid(), array_keys($d)); out(settings());
         case 'company_save':

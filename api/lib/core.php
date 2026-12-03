@@ -2,7 +2,7 @@
 // Kaya POS & ERP 21 AIO — core: config, DB, helpers, auth, permissions
 declare(strict_types=1);
 
-const KAYA_VERSION = '21.3.0';
+const KAYA_VERSION = '21.4.0';
 date_default_timezone_set('Asia/Baghdad');
 
 function cfg(string $k, $def = null) {
@@ -98,8 +98,9 @@ function bearer(): string {
 }
 function create_session(array $user, ?array $pass = null, ?string $company = null): array {
     $token = bin2hex(random_bytes(32));
-    $exp = $pass ? $pass['expires_at'] : gmdate('Y-m-d H:i:s', time() + 3600 * (int)cfg('session_hours'));
     $companies = jdec($user['company_ids']);
+    $sh = (int)(settings($company ?: ($companies[0] ?? '')) ['session_hours'] ?? 0) ?: (int)cfg('session_hours');
+    $exp = $pass ? $pass['expires_at'] : gmdate('Y-m-d H:i:s', time() + 3600 * max(1, min(720, $sh)));
     $last = val('SELECT v FROM meta WHERE k=?', ['lastco:' . $user['id']]);
     if (!$company && $last && (in_array($last, $companies, true) || $user['role_id'] === 'owner')) $company = $last;
     $company = $company ?: ($companies[0] ?? val('SELECT id FROM companies ORDER BY created_at LIMIT 1'));
@@ -145,7 +146,7 @@ function default_settings(): array {
         'require_shift' => false, 'points_per' => 10000, 'industries' => ['retail'], 'primary_industry' => 'retail',
         'receipt_header' => '', 'receipt_footer' => 'سوپاس بۆ کڕینەکەت', 'receipt_width' => 80,
         'scale_prefix' => '21', 'scale_item_digits' => 5, 'scale_value_digits' => 5, 'scale_value_type' => 'weight',
-        'logo' => '', 'invoice_terms' => '', 'receipt_logo' => true, 'custom_fields' => new stdClass(), 'gold_rates' => ['24' => 0, '22' => 0, '21' => 0, '18' => 0], 'fx_board' => [],
+        'logo' => '', 'invoice_terms' => '', 'session_hours' => 12, 'idle_lock_minutes' => 0, 'min_password' => 8, 'pos_quick_cash' => [5000, 10000, 25000, 50000], 'pos_require_customer_over' => 0, 'pos_sound' => true, 'pos_auto_print' => true, 'show_usd_total' => true, 'receipt_show_barcode' => true, 'a4_signatures' => true, 'wa_invoice' => '', 'wa_debt' => '', 'default_price_currency' => '', 'demo_presets' => [180, 1440, 4320], 'receipt_logo' => true, 'custom_fields' => new stdClass(), 'gold_rates' => ['24' => 0, '22' => 0, '21' => 0, '18' => 0], 'fx_board' => [],
         'service_charge_pct' => 0, 'expiry_alert_days' => 60, 'brand_color' => '#b87333', 'company_display' => '',
         'phone' => '', 'address' => '', 'public_catalog' => false, 'numbering' => [],
     ];
@@ -164,6 +165,7 @@ function next_no(string $type): string {
         'order' => 'SO', 'po' => 'PO', 'transfer' => 'TRF', 'adjustment' => 'ADJ', 'payment_in' => 'RCV', 'payment_out' => 'PAY',
         'expense' => 'EXP', 'journal' => 'JV', 'cash_transfer' => 'CTR', 'cash_in' => 'CIN', 'cash_out' => 'COUT',
         'fx_deal' => 'FX', 'opening_stock' => 'OPN', 'kot' => 'KOT', 'payroll' => 'PRL', 'giftcard_issue' => 'GC', 'depreciation' => 'DEP'][$type] ?? strtoupper(substr($type, 0, 3));
+    $custom = (array)(settings()['numbering'] ?? []); if (!empty($custom[$type])) $prefix = preg_replace('/[^A-Za-z0-9\-_\/]/', '', (string)$custom[$type]) ?: $prefix;
     $key = 'seq:' . cid() . ':' . $type;
     $n = (int)val('SELECT v FROM meta WHERE k=?', [$key]);
     $n++;

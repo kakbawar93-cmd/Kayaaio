@@ -1,5 +1,5 @@
 // Kaya 21 — Point of Sale: barcode/scale/serial/gold/recipe items, multi-currency split payments, holds, tables + kitchen, shifts, offline queue
-import { S, t, api, $, $$, esc, money, num, qtyf, can, list, invalidate, modal, toast, fail, errText, uuid, rateOf, base, picker, debounce, printHtml, barcodeSVG, today, curSym, hue, initials, table, statusChip } from './core.js';
+import { S, t, api, $, $$, esc, money, num, qtyf, can, list, invalidate, modal, toast, fail, errText, uuid, rateOf, base, picker, debounce, printHtml, barcodeSVG, today, curSym, hue, initials, table, statusChip, basePriceOf, waPhone, waFill } from './core.js';
 
 export const routes = { pos: posView, shifts: shiftsView };
 
@@ -31,7 +31,7 @@ export function goldPrice(p) { const r = S.boot.settings.gold_rates || {}; const
 function unitPrice(p) {
   if (p.gold_priced) return goldPrice(p);
   const wholesale = P.cart.priceList === 'wholesale' || P.cart.customer?.price_list === 'wholesale';
-  return wholesale && +p.wholesale_price ? +p.wholesale_price : +p.price || 0;
+  return wholesale && +p.wholesale_price ? basePriceOf(p, 'wholesale_price') : basePriceOf(p);
 }
 function totals() {
   const sub = P.cart.lines.reduce((a, l) => a + l.qty * l.price * (1 - (l.discount || 0) / 100), 0);
@@ -261,9 +261,12 @@ function payDlg() {
   const boxes = b.cashboxes; const rows = [];
   const rowRate = r => { if (r.gc) return 1; const bx = boxes.find(x => x.id === r.box); return bx.currency === base() ? 1 : rateOf(bx.currency); };
   const needRx = c.lines.some(l => l.rx), needAge = c.lines.some(l => l.age);
-  const keepPrint = localStorage.getItem('kaya_print') !== '0';
-  const m = modal(t('pay') + ' · ' + money(T.total), `<div class="pay">
+  const keepPrint = localStorage.getItem('kaya_print') != null ? localStorage.getItem('kaya_print') !== '0' : S.boot.settings.pos_auto_print !== false;
+  const usdR = rateOf('USD'); const showUsd = S.boot.settings.show_usd_total !== false && base() !== 'USD' && usdR;
+  const QC = base() === 'IQD' ? [...new Set([...[1000, 5000, 10000, 25000, 50000].map(u => Math.ceil(T.total / u) * u), ...(S.boot.settings.pos_quick_cash || []).map(Number)])].filter(v => v > T.total).sort((x, y) => x - y).slice(0, 5) : [...new Set([5, 10, 20, 50, 100].map(u => Math.ceil(T.total / u) * u))].filter(v => v > T.total).slice(0, 5);
+  const m = modal(t('pay') + ' · ' + money(T.total) + (showUsd ? ` ≈ $${num(T.total / usdR, 2)}` : ''), `<div class="pay">
     <div class="pay-boxes">${boxes.map(x => `<button class="pbox" data-box="${x.id}"><b>${esc(x.name)}</b><small>${esc(x.currency)} ${x.kind && x.kind !== 'cash' ? '· ' + esc(x.kind) : ''}</small></button>`).join('')}<button class="pbox gcb" data-gc><b>🎁 ${t('giftcard')}</b><small>${t('code')}</small></button></div>
+    <div class="qcash"><button class="qc" data-qc="exact">${t('total')} ✓</button>${QC.map(v => `<button class="qc" data-qc="${v}">${num(v)}</button>`).join('')}</div>
     <div id="prow" class="prows"></div>
     <div class="pay-sum"><div><span>${t('total')}</span><b>${money(T.total)}</b></div><div><span>${t('paid')}</span><b id="ps-paid"></b></div><div class="big"><span id="ps-l"></span><b id="ps-v"></b></div></div>
     ${needRx ? `<label class="fld"><span>℞ ${t('prescription_no')}</span><input id="rx" required></label>` : ''}${needAge ? `<label class="fld check"><input type="checkbox" id="age"><span>🔞 ${t('age_ok')}</span></label>` : ''}
@@ -293,12 +296,15 @@ function payDlg() {
   };
   m.$('.pay-boxes').onclick = async e => { if (e.target.closest('[data-gc]')) return addGiftCard(); const bt = e.target.closest('[data-box]'); if (!bt) return; const bx = boxes.find(x => x.id === bt.dataset.box); if (bx.currency !== base() && !rateOf(bx.currency)) return toast(t('err_no_rate') + ' ' + bx.currency, 'bad'); dropAuto(); const ex = rows.find(r => r.box === bx.id); if (ex) ex.amount += remainingIn(bx.currency); else rows.push({ box: bx.id, amount: remainingIn(bx.currency) }); draw(); m.$(`[data-i="${rows.findIndex(r => r.box === bx.id)}"]`)?.select(); };
   m.$('#prow').oninput = e => { const i = e.target.dataset.i; if (i != null) { rows[+i].amount = +e.target.value || 0; rows[+i].auto = false; const keep = e.target.selectionStart; draw(); const el = m.$(`[data-i="${i}"]`); el.focus(); try { el.setSelectionRange(keep, keep); } catch {} } };
+  m.$('.qcash').onclick = e => { const b = e.target.closest('[data-qc]'); if (!b || !cashBox) return; dropAuto(); for (let i = rows.length - 1; i >= 0; i--) if (rows[i].box === cashBox.id) rows.splice(i, 1); rows.push({ box: cashBox.id, amount: b.dataset.qc === 'exact' ? remainingIn(base()) : +b.dataset.qc }); draw(); };
   m.$('#prow').onclick = e => { const r = e.target.closest('[data-rm]'); if (r) { rows.splice(+r.dataset.rm, 1); draw(); } };
   if (cashBox) rows.push({ box: cashBox.id, amount: remainingIn(cashBox.currency), auto: true });
   draw();
   let busy = false;
   const done = async () => {
-    if (busy) return; busy = true; m.$('#done').disabled = true;
+    if (busy) return;
+    const reqOver = +S.boot.settings.pos_require_customer_over || 0; if (reqOver && T.total > reqOver && !c.customer) return toast(t('require_customer_over') + ': ' + money(reqOver), 'warn');
+    busy = true; m.$('#done').disabled = true;
     localStorage.setItem('kaya_print', m.$('#prt').checked ? '1' : '0');
     const doc = { type: 'sale', client_uuid: uuid(), date: today(), warehouse_id: P.wh, party_id: c.customer?.id || null, price_list: c.priceList, discount_pct: c.disc || 0, coupon: c.coupon || undefined, note: c.note, table: c.table || undefined,
       service_charge_pct: c.table ? +S.boot.settings.service_charge_pct || 0 : 0, prescription: m.$('#rx')?.value || undefined, age_verified: m.$('#age')?.checked || undefined, channel: 'pos',

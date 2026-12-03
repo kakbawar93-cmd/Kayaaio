@@ -36,9 +36,17 @@ function migrate(): void {
         if (is_mysql()) { $s = str_replace('CREATE INDEX IF NOT EXISTS', 'CREATE INDEX', $s); $s = str_replace('CREATE UNIQUE INDEX IF NOT EXISTS', 'CREATE UNIQUE INDEX', $s); }
         try { db()->exec($s); } catch (PDOException $e) { if (!str_contains($e->getMessage(), 'Duplicate key name')) throw $e; }
     }
+    add_column('access_passes', 'username', 'VARCHAR(60) NULL');
+    add_column('access_passes', 'pass_hash', 'VARCHAR(255) NULL');
+    add_column('access_passes', 'note', 'VARCHAR(255) NULL');
     ensure_accounts();
     if (val("SELECT v FROM meta WHERE k='schema_version'") === null) ins('meta', ['k' => 'schema_version', 'v' => KAYA_VERSION]);
     else q("UPDATE meta SET v=? WHERE k='schema_version'", [KAYA_VERSION]);
+}
+
+function add_column(string $t, string $c, string $type): void {
+    $cols = is_mysql() ? array_column(all("SHOW COLUMNS FROM $t"), 'Field') : array_column(all("PRAGMA table_info($t)"), 'name');
+    if (!in_array($c, $cols, true)) db()->exec("ALTER TABLE $t ADD COLUMN $c $type");
 }
 
 function ensure_accounts(): void {

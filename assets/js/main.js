@@ -23,10 +23,10 @@ const NAV = () => [
   { k: 'nav_crm', i: 'users', p: ['customers.view'], kids: [['customers', 'parties/customer'], ['leads', 'kanban/lead'], ['tickets', 'e/ticket'], ['campaigns', 'campaigns']] },
   { g: 'grp_stock', k: 'nav_purchases', i: 'truck', p: ['purchases.view', 'suppliers.view'], kids: [['purchase_invoices', 'docs/purchases'], ['pos_orders', 'docs/po'], ['suppliers', 'parties/supplier']] },
   { k: 'nav_inventory', i: 'package', p: ['inventory.view'], kids: [['products', 'products'], ['categories', 'e/category'], ['stock', 'stock'], ['batches', 'batches'], ['transfers', 'docs/transfers'], ['adjustments', 'count'], ['serial_lookup', 'serial'], ['labels', 'labels']] },
-  { g: 'grp_finance', k: 'nav_finance', i: 'wallet', p: ['cash.view', 'accounting.view'], kids: [['cash', 'cash'], ['fx', 'fx'], ['expenses', 'docs/money'], ['assets_t', 'assets'], ['coa', 'coa'], ['journal', 'journal'], ['ledger', 'ledger'], ['trial_balance', 'rep/trial_balance'], ['pl', 'rep/pl'], ['balance_sheet', 'rep/balance_sheet'], ['aging', 'aging'], ['integrity', 'integrity']] },
+  { g: 'grp_finance', k: 'nav_finance', i: 'wallet', p: ['cash.view', 'accounting.view'], kids: [['debts', 'debts'], ['cash', 'cash'], ['fx', 'fx'], ['expenses', 'docs/money'], ['assets_t', 'assets'], ['coa', 'coa'], ['journal', 'journal'], ['ledger', 'ledger'], ['trial_balance', 'rep/trial_balance'], ['pl', 'rep/pl'], ['balance_sheet', 'rep/balance_sheet'], ['aging', 'aging'], ['integrity', 'integrity']] },
   { g: 'grp_business', k: 'nav_industries', i: 'store', p: ['industry.use'], kids: (S.boot?.settings?.industries || []).filter(k => IND[k]).map(k => [indName(k), 'ind/' + k, IND[k].icon]).concat([['jobs', 'jobs'], ['kds', 'kds']]) },
   { k: 'nav_hr', i: 'id-card', p: ['hr.view'], kids: [['employees', 'e/employee'], ['attendance', 'attendance'], ['leave', 'e/leave'], ['payroll', 'payroll']] },
-  { g: 'grp_manage', k: 'nav_reports', i: 'chart-column', p: ['reports.view'], kids: [['sales_analytics', 'rep/sales'], ['stock', 'stock'], ['aging', 'aging'], ['pl', 'rep/pl'], ['shifts', 'shifts']] },
+  { g: 'grp_manage', k: 'nav_reports', i: 'chart-column', p: ['reports.view'], kids: [['debts', 'debts'], ['sales_analytics', 'rep/sales'], ['stock', 'stock'], ['aging', 'aging'], ['pl', 'rep/pl'], ['shifts', 'shifts']] },
   { k: 'nav_admin', i: 'settings', p: ['admin.users', 'admin.settings', 'admin.passes', 'admin.audit', 'admin.backup'], kids: [['passes', 'admin/passes', null, 'admin.passes'], ['users', 'admin/users', null, 'admin.users'], ['roles', 'admin/roles', null, 'admin.roles'], ['sessions', 'admin/sessions', null, 'admin.users'], ['audit', 'admin/audit', null, 'admin.audit'], ['settings', 'admin/settings', null, 'admin.settings'], ['companies', 'admin/companies', null, 'admin.settings'], ['backup', 'admin/backup', null, 'admin.backup']] },
 ];
 
@@ -46,6 +46,7 @@ async function start() {
     let st; try { st = await api('status'); } catch (e) { app.innerHTML = `<div class="center-screen"><div class="card pad"><h2>Kaya 21</h2><p>${esc(errText(e))}</p><button class="btn primary" onclick="location.reload()">↻</button></div></div>`; return; }
     S.status = st; if (st.brand?.color) applyBrand(st.brand.color);
     if (!st.installed) return installScreen(st);
+    if (sessionStorage.getItem('kaya_pass_ended') === '1' && !pm) return passEnded();
     return loginScreen(pm ? pm[1] : '');
   }
   try { S.boot = await api('boot'); }
@@ -82,12 +83,13 @@ function loginScreen(code = '') {
     $('#f-pw').onsubmit = async e => { e.preventDefault(); const f = e.target; f.rem.checked ? localStorage.setItem('kaya_last_user', f.u.value) : localStorage.removeItem('kaya_last_user'); try { const r = await api('login', { username: f.u.value, password: f.p.value }); done(r); } catch (er) { $('#lerr').textContent = errText(er); } };
     $('#f-code').onsubmit = async e => { e.preventDefault(); try { const r = await api('pass_login', { code: e.target.c.value }); done(r); } catch (er) { $('#lerr').textContent = errText(er); } };
   };
-  const done = r => { S.token = r.token; localStorage.setItem('kaya_token', r.token); if (!location.hash || location.hash.startsWith('#/pass')) location.hash = '#/dash'; start(); };
+  const done = r => { S.token = r.token; localStorage.setItem('kaya_token', r.token); sessionStorage.removeItem('kaya_pass_ended'); if (!location.hash || location.hash.startsWith('#/pass')) location.hash = '#/dash'; start(); };
   draw();
 }
 
 function passEnded() {
-  $('#app').innerHTML = `<div class="center-screen"><div class="card pad ended">${brand()}<h2>⏱ ${t('pass_ended_t')}</h2><p>${t('pass_ended_d')}</p><div class="row gap center"><a class="btn primary" href="https://wa.me/9647701232180" target="_blank" rel="noopener">WhatsApp 0770 123 2180</a><a class="btn ghost" href="https://www.kayapc.org" target="_blank" rel="noopener">kayapc.org</a></div><button class="btn ghost sm" onclick="location.hash='';location.reload()">${t('login')}</button></div></div>`;
+  sessionStorage.setItem('kaya_pass_ended', '1');
+  $('#app').innerHTML = `<div class="center-screen"><div class="card pad ended">${brand()}<h2>⏱ ${t('pass_ended_t')}</h2><p>${t('pass_ended_d')}</p><div class="row gap center"><a class="btn primary" href="https://wa.me/9647701232180" target="_blank" rel="noopener">WhatsApp 0770 123 2180</a><a class="btn ghost" href="https://www.kayapc.org" target="_blank" rel="noopener">kayapc.org</a></div><button class="btn ghost sm" onclick="sessionStorage.removeItem('kaya_pass_ended');location.hash='';location.reload()">${t('login')}</button></div></div>`;
 }
 
 function installScreen(st = {}) {
@@ -143,7 +145,7 @@ function installScreen(st = {}) {
       const btn = $('#wn'); btn.disabled = true; btn.textContent = t('loading');
       try {
         const r = await api('install', { setup_key: W.key.trim(), company: W.company.trim(), phone: W.phone, city: W.city, address: W.address, base_currency: W.base, logo: W.logo, brand_color: W.color, receipt_footer: W.footer, receipt_header: '', name: W.name.trim(), username: W.username.trim(), password: W.password, demo: W.demo, industries: [...W.inds], lang: S.lang });
-        S.token = r.token; localStorage.setItem('kaya_token', r.token); localStorage.removeItem('kaya_gs_hide'); location.hash = '#/dash'; start();
+        S.token = r.token; localStorage.setItem('kaya_token', r.token); sessionStorage.removeItem('kaya_pass_ended'); localStorage.removeItem('kaya_gs_hide'); location.hash = '#/dash'; start();
       } catch (er2) { if (er2.code === 'setup_key_invalid') W.step = 0; draw(); $('#werr').textContent = errText(er2); }
     };
     if (lastStep !== W.step) { lastStep = W.step; setTimeout(() => $('[autofocus]', app)?.focus(), 30); }
@@ -192,7 +194,7 @@ function shell() {
   $('#out').onclick = async () => { try { await api('logout'); } catch {} S.token = ''; localStorage.removeItem('kaya_token'); location.hash = ''; start(); };
   document.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); palette(); } };
   renderNet(); bell();
-  if (b.pass) passTimer();
+  if (b.pass) passTimer(); else idleLock();
 }
 function appearance() {
   const li = LANGS.findIndex(l => l.code === S.lang);
@@ -221,6 +223,26 @@ function drawNav() {
 function renderNet() { const d = $('#acct-dot'); d && d.classList.toggle('off', !S.online); const n = $('#net'); if (!n) return; const q = pos.queueSize(); n.className = 'net ' + (S.online ? (q ? 'warn' : 'good') : 'bad'); n.textContent = S.online ? (q ? '⟳ ' + q : '●') : '⚠ offline' + (q ? ' · ' + q : ''); n.title = q ? t('offline_q') : ''; }
 window.addEventListener('kaya:queue', renderNet);
 
+// ---------- idle auto-lock (cashier walks away → screen locks, data stays) ----------
+let idleT = 0, idleBound = false;
+function idleLock() {
+  const mins = +S.boot.settings.idle_lock_minutes || 0; clearTimeout(idleT);
+  if (sessionStorage.getItem('kaya_locked') === '1') return lockScreen();
+  if (!mins) return;
+  const arm = () => { clearTimeout(idleT); if (!document.getElementById('lock')) idleT = setTimeout(lockScreen, mins * 60000); };
+  if (!idleBound) { idleBound = true; ['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(ev => addEventListener(ev, () => { if (+S.boot?.settings?.idle_lock_minutes) arm(); }, { passive: true })); }
+  arm();
+}
+function lockScreen() {
+  if (document.getElementById('lock')) return;
+  sessionStorage.setItem('kaya_locked', '1');
+  const el = document.createElement('div'); el.id = 'lock'; el.className = 'lock-screen';
+  el.innerHTML = `<form class="card pad lock-card">${brand()}<span class="lock-av">${esc((S.boot.user.name || '?').slice(0, 1))}</span><h2>${esc(S.boot.user.name)}</h2><p class="muted">🔒 ${t('locked_d')}</p><input type="password" id="lk-pw" dir="ltr" autocomplete="current-password" placeholder="••••••••" autofocus><button class="btn primary block">${t('unlock')}</button><button type="button" class="btn ghost sm" id="lk-out">${t('logout')}</button></form>`;
+  document.body.appendChild(el); setTimeout(() => el.querySelector('#lk-pw').focus(), 50);
+  el.querySelector('form').onsubmit = async e => { e.preventDefault(); try { await api('verify_password', { password: el.querySelector('#lk-pw').value }); sessionStorage.removeItem('kaya_locked'); el.remove(); idleLock(); } catch (er) { el.querySelector('#lk-pw').value = ''; el.querySelector('.lock-card').classList.add('shake'); setTimeout(() => el.querySelector('.lock-card')?.classList.remove('shake'), 500); toast(errText ? errText(er) : t('error'), 'bad'); } };
+  el.querySelector('#lk-out').onclick = async () => { try { await api('logout'); } catch {} sessionStorage.removeItem('kaya_locked'); S.token = ''; localStorage.removeItem('kaya_token'); el.remove(); location.hash = ''; start(); };
+}
+
 function passTimer() {
   const skew = Date.now() - Date.parse(S.boot.server_time.replace(' ', 'T') + 'Z');
   const end = Date.parse(S.boot.pass.expires_at.replace(' ', 'T') + 'Z') + skew;
@@ -242,9 +264,11 @@ function userMenu() {
     <label class="fld"><span>${t('language')}</span><select id="um-lang">${LANGS.map(l => `<option value="${l.code}" ${S.lang === l.code ? 'selected' : ''}>${l.name}</option>`).join('')}</select></label>
     <label class="fld"><span>123 / ١٢٣</span><select id="um-dig"><option value="latn" ${S.digits === 'latn' ? 'selected' : ''}>1 2 3</option><option value="arab" ${S.digits === 'arab' ? 'selected' : ''}>١ ٢ ٣</option></select></label>
     ${!b.pass ? `<button class="btn ghost" id="um-pw">${t('change_password')}</button>` : ''}
+    ${!b.pass ? `<button class="btn ghost" id="um-lock">${ic('lock')} ${t('lock_now')}</button>` : ''}
     <button class="btn danger" id="um-out">${t('logout')}</button></div>`);
   m.$('#um-lang').onchange = e => { setLang(e.target.value); m.close(); shell(); route(); };
   m.$('#um-dig').onchange = e => { S.digits = e.target.value; localStorage.setItem('kaya_digits', S.digits); m.close(); route(); };
+  m.$('#um-lock') && (m.$('#um-lock').onclick = () => { m.close(); lockScreen(); });
   m.$('#um-out').onclick = async () => { try { await api('logout'); } catch {} S.token = ''; localStorage.removeItem('kaya_token'); m.close(); location.hash = ''; start(); };
   m.$('#um-pw') && (m.$('#um-pw').onclick = () => {
     m.close(); const p = modal(t('change_password'), `<label class="fld"><span>${t('password')}</span><input type="password" id="o" dir="ltr"></label><label class="fld"><span>${t('new')}</span><input type="password" id="n" dir="ltr" minlength="8"></label>`, { foot: `<button class="btn primary" id="ok">${t('save')}</button>` });

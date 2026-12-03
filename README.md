@@ -140,3 +140,9 @@ Change them in **Admin → Roles** (permission matrix and max discount %).
   - Sales analytics now has a by-customer view.
 
 **21.1.1** — self-hosted fonts (no Google requests, fully offline), owner can **reset the demo company** (Admin → Companies) between client demos, exact IQD amount in the pay screen, gold items priced from the daily rate in the invoice editor, expired sessions cleaned on login, a revoked pass now shows the "access ended" screen.
+
+### 21.4.0
+- Demo access: one-click username/password logins (1h, 3h, 1d, 3d, 7d, custom), bulk generation, WhatsApp/copy cards, live list with countdown, extend, reset password, end now, end all.
+- Sessions: device type, demo label, sign out all other devices.
+- Settings centre with 12 tabs: business, brand, POS, inventory, currency & finance, printing, numbering, messages, security, industries, custom fields, system info.
+- Debt centre with ageing bars and WhatsApp reminders; USD-priced products auto-converted to IQD; smart quick-cash buttons; idle auto-lock; require-customer threshold; custom document prefixes.

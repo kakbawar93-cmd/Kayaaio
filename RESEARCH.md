@@ -61,3 +61,17 @@ This is a scoped benchmark, not a literal "top 100" survey. It looked at the sys
 4. Recurring lease and subscription billing.
 5. LLM assistant ("ask in Kurdish") bound to user permissions, read-only by default.
 6. Android wrapper (Capacitor).
+
+## Round 3 — Kurdistan / Iraq POS-ERP market scan (Dec 2026) → what 21.4 adds
+Local products reviewed: ZeeCore (Erbil, IQD+USD ERP), Serdar Dilshad POS (Badini/Sorani/Arabic/English, offline, local wallets), Talal Tech (dinar+dollar side by side, offline), MASAR (Najaf: dark UI, keyboard shortcuts, credit sales, e-payments, commissions, bookings, debts), Khamsat-style debt apps (customer debts, suppliers, expenses).
+
+Common denominators in the local market and Kaya's answer:
+| Market expectation | Kaya 21.4 |
+|---|---|
+| Products priced in USD, sold in IQD at today's rate | `price_currency` per product, auto-converted on server and client |
+| A debt book (قەرز) as the main screen | Debt centre: they owe / we owe, ageing bar, oldest-days, credit-limit flag, WhatsApp reminder (single + bulk), one-tap collect/pay |
+| FIB / ZainCash / FastPay / Qi / AsiaPay | Cashboxes of kind `wallet`/`bank`, shown as pay buttons in POS |
+| Fast cash handling | Smart quick-cash buttons (next 1,000/5,000/10,000/25,000/50,000) + USD equivalent of the total |
+| Demo for prospects | One-click demo logins (username + password + code + link) for 1h/3h/1d/3d/7d/custom, bulk up to 25, WhatsApp share, live countdown, +1h/+1d, reset password, end one / end all |
+| Shop security | Idle auto-lock with password unlock, manual lock, session length, password policy, sign out all other devices |
+| Own invoice style | Custom document prefixes, WhatsApp invoice/debt templates with {name} {number} {total} {balance}, receipt barcode, A4 signatures |

@@ -1,7 +1,8 @@
 // Kaya 21 — finance: cash & banks, receipts/payments/expenses, FX desk, chart of accounts, journal, ledger, statements, integrity
-import { S, t, api, $, $$, esc, money, num, can, list, modal, toast, fail, base, table, today, monthStart, uuid, rateOf, barChart, hbars, picker, docType, printHtml } from './core.js';
+import { S, t, api, $, $$, esc, money, num, can, list, modal, toast, fail, base, table, today, monthStart, uuid, rateOf, barChart, hbars, picker, docType, printHtml, waPhone, waFill } from './core.js';
+import { ic } from './icons.js';
 
-export const routes = { cash: cashView, fx: fxView, coa: coaView, journal: journalView, ledger: ledgerView, rep: repView, aging: agingView, integrity: integrityView };
+export const routes = { cash: cashView, fx: fxView, coa: coaView, journal: journalView, ledger: ledgerView, rep: repView, aging: agingView, integrity: integrityView, debts: debtsView };
 
 const accName = c => { const a = S.boot.accounts.find(x => x.code === c); return a ? `${c} · ${S.lang === 'en' ? a.name_en : a.name}` : c; };
 const accOpts = (types, sel) => S.boot.accounts.filter(a => !types || types.includes(a.type)).map(a => `<option value="${a.code}" ${a.code === sel ? 'selected' : ''}>${esc(accName(a.code))}</option>`).join('');
@@ -133,4 +134,28 @@ async function agingView(host, a, params) {
 async function integrityView(host) {
   const r = await api('report', { name: 'integrity' });
   host.innerHTML = `<div class="page-head"><h1>${t('integrity')}</h1><span class="chip ${r.ok ? 'good' : 'bad'}">${r.ok ? '✓ OK' : '✗'}</span></div><p class="muted">${t('integrity_d')}</p><div class="card"><table class="dt">${r.checks.map(c => `<tr><td>${c.ok ? '<span class="good-t">✓</span>' : '<span class="bad-t">✗</span>'}</td><td>${esc(t(c.key))}</td><td class="num muted" dir="ltr">${esc(c.detail)}</td></tr>`).join('')}</table></div>`;
+}
+
+// ---------- debt centre (قەرز) — the most-used screen in Kurdish shops ----------
+async function debtsView(host, a, params) {
+  const kind = params.kind === 'supplier' ? 'supplier' : 'customer';
+  const [cu, su] = await Promise.all([api('report', { name: 'aging', kind: 'customer' }), api('report', { name: 'aging', kind: 'supplier' })]);
+  const r = kind === 'customer' ? cu : su; const sum = x => x.rows.reduce((s, y) => s + y.total, 0);
+  const tpl = S.boot.settings.wa_debt || 'سڵاو {name} 🌷\nقەرزی ماوەت لای {company}: {balance}\nسوپاس 🙏';
+  const msg = x => waFill(tpl, { name: x.name, balance: money(x.total), company: S.boot.settings.company_display || '', phone: S.boot.settings.phone || '', date: today(), total: money(x.total), number: '' });
+  host.innerHTML = `<div class="page-head"><div><h1>${ic('hand-coins')} ${t('debts')}</h1><p class="muted">${t('debts_d')}</p></div><div class="seg"><a class="${kind === 'customer' ? 'on' : ''}" href="#/debts?kind=customer">${t('they_owe')}</a><a class="${kind === 'supplier' ? 'on' : ''}" href="#/debts?kind=supplier">${t('we_owe')}</a></div></div>
+  <div class="kpis"><div class="kpi accent"><small>${t('they_owe')} · ${cu.rows.length}</small><b>${money(sum(cu))}</b></div><div class="kpi bad"><small>${t('we_owe')} · ${su.rows.length}</small><b>${money(sum(su))}</b></div>
+    <div class="kpi"><small>90+ ${t('days')}</small><b>${money(cu.rows.reduce((s, x) => s + x.buckets['90p'], 0))}</b></div><div class="kpi ${sum(cu) - sum(su) >= 0 ? 'good' : 'bad'}"><small>${t('balance')}</small><b>${money(sum(cu) - sum(su))}</b></div></div>
+  <div class="debt-tools"><input id="dq" placeholder="🔍 ${t('search')}…"><select id="ds"><option value="total">${t('total')} ↓</option><option value="old">${t('oldest_days')} ↓</option><option value="name">${t('name')}</option></select>${kind === 'customer' ? `<button class="btn ghost" id="rall">${ic('message-circle')} ${t('remind_all')}</button>` : ''}</div>
+  <div id="dl" class="debt-list"></div>`;
+  const draw = () => {
+    const q = $('#dq').value.trim().toLowerCase(), so = $('#ds').value;
+    const rows = r.rows.filter(x => !q || (x.name + ' ' + x.phone).toLowerCase().includes(q)).sort((a2, b) => so === 'name' ? a2.name.localeCompare(b.name) : so === 'old' ? b.oldest_days - a2.oldest_days : b.total - a2.total);
+    $('#dl').innerHTML = rows.length ? rows.map(x => { const over = x.credit_limit > 0 && x.total > x.credit_limit; const age = x.oldest_days; return `<div class="debt-row card"><a class="grow" href="#/party/${x.party_id}" style="min-width:0"><b>${esc(x.name)}</b> ${over ? `<span class="chip bad">${t('over_limit')}</span>` : ''}<small class="muted" dir="ltr">${esc(x.phone || '')}</small><div class="age-bar">${['0_30', '31_60', '61_90', '90p'].map(k => x.buckets[k] ? `<i class="b${k}" style="flex:${x.buckets[k]}" title="${k}: ${num(x.buckets[k])}"></i>` : '').join('')}</div></a>
+      <div class="debt-amt"><b class="${kind === 'customer' ? 'bad-t' : ''}">${money(x.total)}</b><small class="${age > 90 ? 'bad-t' : age > 30 ? 'warn-t' : 'muted'}">⏱ ${age} ${t('days')}</small></div>
+      <div class="row gap">${kind === 'customer' && x.phone ? `<a class="icon-btn" title="${t('remind')}" target="_blank" rel="noopener" href="https://wa.me/${waPhone(x.phone)}?text=${encodeURIComponent(msg(x))}">${ic('message-circle')}</a>` : ''}${x.phone ? `<a class="icon-btn" href="tel:${esc(x.phone)}" title="${t('phone')}">${ic('phone')}</a>` : ''}<button class="btn primary sm" data-pay="${x.party_id}" data-amt="${x.total}">${kind === 'customer' ? t('receive_payment') : t('pay_supplier')}</button></div></div>`; }).join('') : `<div class="empty-state card pad">✓ ${t('empty')}</div>`;
+  };
+  $('#dq').oninput = draw; $('#ds').onchange = draw; draw();
+  host.onclick = e => { const b = e.target.closest('[data-pay]'); if (b) moneyDialog(kind === 'customer' ? 'payment_in' : 'payment_out', { party_id: b.dataset.pay, amount: +b.dataset.amt }, () => debtsView(host, a, params)); };
+  $('#rall') && ($('#rall').onclick = () => { const withPh = r.rows.filter(x => x.phone); if (!withPh.length) return toast(t('empty'), 'warn'); const mm = modal(t('remind_all') + ` (${withPh.length})`, `<div class="stack">${withPh.map(x => `<a class="row between card pad sm" target="_blank" rel="noopener" href="https://wa.me/${waPhone(x.phone)}?text=${encodeURIComponent(msg(x))}"><span><b>${esc(x.name)}</b> <small class="muted" dir="ltr">${esc(x.phone)}</small></span><span>${money(x.total)} ${ic('message-circle')}</span></a>`).join('')}</div>`); mm.el.addEventListener('click', e2 => { const l = e2.target.closest('a'); if (l) l.style.opacity = .45; }); });
 }

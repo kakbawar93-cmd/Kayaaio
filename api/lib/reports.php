@@ -91,7 +91,9 @@ function rpt_aging(string $kind): array {
         foreach ($open as [$d, $v]) { if ($v <= 0.5) continue; $age = (strtotime(today()) - strtotime($d)) / 86400;
             $b[$age <= 30 ? '0_30' : ($age <= 60 ? '31_60' : ($age <= 90 ? '61_90' : '90p'))] += $v; }
         $tot = array_sum($b); if ($tot < 0.5) continue;
-        $p = rec_get($pid); $out[] = ['party_id' => $pid, 'name' => $p['name'] ?? '?', 'phone' => $p['phone'] ?? '', 'buckets' => array_map('r2', $b), 'total' => r2($tot)];
+        $old = null; foreach ($open as [$d, $v]) if ($v > 0.5) { $old = $d; break; }
+        $p = rec_get($pid); $out[] = ['party_id' => $pid, 'name' => $p['name'] ?? '?', 'phone' => $p['phone'] ?? '', 'buckets' => array_map('r2', $b), 'total' => r2($tot),
+            'oldest_days' => $old ? (int)floor((strtotime(today()) - strtotime($old)) / 86400) : 0, 'credit_limit' => (float)($p['credit_limit'] ?? 0)];
     }
     usort($out, fn($a, $b) => $b['total'] <=> $a['total']);
     return ['rows' => $out];

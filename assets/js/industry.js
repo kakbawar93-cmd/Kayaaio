@@ -1,5 +1,5 @@
 // Kaya 21 — 22 industry packages on one shared engine: config, hubs, jobs/repairs board, kitchen display, gold desk, PC builder
-import { S, t, api, $, $$, esc, money, num, qtyf, can, list, invalidate, modal, toast, fail, base, formHtml, readForm, today, uuid, printHtml, barcodeSVG, table, statusChip, LANGS } from './core.js';
+import { S, t, api, $, $$, esc, money, num, qtyf, can, list, invalidate, modal, toast, fail, base, formHtml, readForm, today, uuid, printHtml, barcodeSVG, table, statusChip, LANGS, basePriceOf } from './core.js';
 
 const L = (ckb, kmr, ar, en) => [ckb, kmr, ar, en];
 export const IND = {
@@ -146,10 +146,10 @@ async function pcbuilder() {
   const prods = await list('product', true, { with_stock: 1 });
   const slots = ['CPU', 'Motherboard', 'RAM', 'GPU', 'SSD / HDD', 'PSU', 'Case', 'Cooler', 'Monitor', 'Keyboard / Mouse'];
   const pick = {};
-  const m = modal('🧩 PC builder', `<div class="stack">${slots.map(s => `<label class="fld"><span>${s}</span><select data-slot="${s}"><option value="">—</option>${prods.filter(p => ['stock', 'non_stock'].includes(p.type || 'stock')).map(p => `<option value="${p.id}">${esc(p.name)} · ${money(p.price)} · ${qtyf(p._stock)}</option>`).join('')}</select></label>`).join('')}<label class="fld"><span>Assembly / labour</span><input id="lab" type="number" value="0"></label><div class="fx-eq" id="tot"></div></div>`, { wide: true, foot: `<button class="btn primary" id="q">→ ${t('t_quote')}</button>` });
-  const tot = () => { let s = +m.$('#lab').value || 0; m.$$('[data-slot]').forEach(x => { const p = prods.find(y => y.id === x.value); if (p) { s += +p.price; pick[x.dataset.slot] = p; } else delete pick[x.dataset.slot]; }); m.$('#tot').innerHTML = `<b>${money(s)}</b>`; };
+  const m = modal('🧩 PC builder', `<div class="stack">${slots.map(s => `<label class="fld"><span>${s}</span><select data-slot="${s}"><option value="">—</option>${prods.filter(p => ['stock', 'non_stock'].includes(p.type || 'stock')).map(p => `<option value="${p.id}">${esc(p.name)} · ${money(basePriceOf(p))} · ${qtyf(p._stock)}</option>`).join('')}</select></label>`).join('')}<label class="fld"><span>Assembly / labour</span><input id="lab" type="number" value="0"></label><div class="fx-eq" id="tot"></div></div>`, { wide: true, foot: `<button class="btn primary" id="q">→ ${t('t_quote')}</button>` });
+  const tot = () => { let s = +m.$('#lab').value || 0; m.$$('[data-slot]').forEach(x => { const p = prods.find(y => y.id === x.value); if (p) { s += basePriceOf(p); pick[x.dataset.slot] = p; } else delete pick[x.dataset.slot]; }); m.$('#tot').innerHTML = `<b>${money(s)}</b>`; };
   m.el.onchange = tot; m.el.oninput = tot; tot();
-  m.$('#q').onclick = async () => { const lines = Object.entries(pick).map(([s, p]) => ({ product_id: p.id, name: s + ': ' + p.name, qty: 1, price: +p.price })); if (+m.$('#lab').value) lines.push({ name: 'Assembly / labour', qty: 1, price: +m.$('#lab').value });
+  m.$('#q').onclick = async () => { const lines = Object.entries(pick).map(([s, p]) => ({ product_id: p.id, name: s + ': ' + p.name, qty: 1, price: basePriceOf(p) })); if (+m.$('#lab').value) lines.push({ name: 'Assembly / labour', qty: 1, price: +m.$('#lab').value });
     try { const d = await api('post', { doc: { type: 'quote', lines, note: 'PC build' } }); m.close(); location.hash = '#/doc/' + d.id; } catch (e) { fail(e); } };
 }
 
@@ -159,7 +159,7 @@ async function compatSearch(host) {
   box.innerHTML = `<h3>🔩 Parts finder — model / year / OEM</h3><input class="search big" id="cq" placeholder="Toyota Camry 2018 / 04465-33450"><div id="cr"></div>`;
   const prods = await list('product', true, { with_stock: 1 });
   $('#cq', box).oninput = e => { const q = e.target.value.toLowerCase().split(/\s+/).filter(Boolean); const r = q.length ? prods.filter(p => q.every(w => ((p.compat || '') + ' ' + (p.oem_no || '') + ' ' + (p.alt_no || '') + ' ' + p.name).toLowerCase().includes(w))) : [];
-    $('#cr', box).innerHTML = r.slice(0, 30).map(p => `<a class="row between pad sm" href="#/product/${p.id}"><span><b>${esc(p.name)}</b> <small class="muted" dir="ltr">${esc(p.oem_no || '')}</small></span><span>${money(p.price)} · ${qtyf(p._stock)}</span></a>`).join(''); };
+    $('#cr', box).innerHTML = r.slice(0, 30).map(p => `<a class="row between pad sm" href="#/product/${p.id}"><span><b>${esc(p.name)}</b> <small class="muted" dir="ltr">${esc(p.oem_no || '')}</small></span><span>${money(basePriceOf(p))} · ${qtyf(p._stock)}</span></a>`).join(''); };
 }
 
 // ---------- public catalog (for Diva-style online stores) ----------

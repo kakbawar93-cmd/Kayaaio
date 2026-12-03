@@ -169,7 +169,8 @@ function list_price(array $p, ?array $cust, float $rate, string $pl = 'retail'):
         $v = $w * $gr + $mk + (float)($p['stone_value'] ?? 0);
         return [$v / $rate, $v / $rate];
     }
-    $r = (float)($p['price'] ?? 0); $w = (float)($p['wholesale_price'] ?? 0) ?: $r;
+    $pc = (string)($p['price_currency'] ?? '') ?: base_cur(); $k = $pc === base_cur() ? 1.0 : fx_rate($pc);
+    $r = (float)($p['price'] ?? 0) * $k; $w = ((float)($p['wholesale_price'] ?? 0) * $k) ?: $r;
     $wholesale = ($cust['price_list'] ?? '') === 'wholesale' || $pl === 'wholesale';
     return [$r / $rate, $wholesale ? $w / $rate : $r / $rate];
 }

@@ -244,3 +244,12 @@ export function eyeToggles(root = document) {
     w.appendChild(b);
   });
 }
+
+// ---- 21.4 shared helpers ----
+export const waPhone = ph => String(ph || '').replace(/\D/g, '').replace(/^00/, '').replace(/^0/, '964');
+export function waFill(tpl, vars) { return String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => vars[k] ?? m); }
+/** product list price in base currency (USD-priced items auto-convert at today's rate) */
+export function basePriceOf(p, field = 'price') {
+  const v = +p[field] || 0; const c = p.price_currency || ''; if (!c || c === base()) return v;
+  const r = rateOf(c); return r ? Math.round(v * r) : v;
+}

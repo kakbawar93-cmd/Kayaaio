@@ -1,5 +1,5 @@
 // Kaya 21 — business documents: lists, editor (sales/purchases/returns/transfers/adjustments/quotes/orders), A4 print, void, convert
-import { S, t, api, $, $$, esc, money, num, qtyf, can, list, invalidate, modal, toast, fail, uuid, rateOf, base, picker, printHtml, barcodeSVG, today, monthStart, table, statusChip, docType, confirmDlg, promptDlg } from './core.js';
+import { S, t, api, $, $$, esc, money, num, qtyf, can, list, invalidate, modal, toast, fail, uuid, rateOf, base, picker, printHtml, barcodeSVG, today, monthStart, table, statusChip, docType, confirmDlg, promptDlg, basePriceOf, waPhone, waFill } from './core.js';
 import { printReceipt, goldPrice } from './pos.js';
 
 export const routes = { docs: docsView, doc: docRoute };
@@ -56,7 +56,7 @@ async function docView(host, id) {
   ${data.void_reason ? `<div class="card pad err-box">⊘ ${esc(data.void_by)} · ${esc(data.void_at)} — ${esc(data.void_reason)}</div>` : ''}`;
   $('#p-a4').onclick = () => printHtml(`<div class="a4">${docSheet(d, true)}</div>`);
   $('#p-rc') && ($('#p-rc').onclick = () => printReceipt(d));
-  $('#wa').onclick = () => { const txt = `${S.boot.settings.company_display || ''}\n${docType(d.type)} ${d.number}\n${d.date}\n${(data.lines || []).map(l => `• ${l.name} × ${qtyf(l.qty)} = ${num(l.total ?? l.qty * l.price)}`).join('\n')}\n${t('total')}: ${money(d.total, cur)}`; const ph = (data.party_phone || '').replace(/\D/g, '').replace(/^0/, '964'); window.open(`https://wa.me/${ph}?text=${encodeURIComponent(txt)}`, '_blank'); };
+  $('#wa').onclick = () => { const tpl = S.boot.settings.wa_invoice; const txt = tpl ? waFill(tpl, { name: data.party_name || d.party_name || '', number: d.number, total: money(d.total, cur), company: S.boot.settings.company_display || '', phone: S.boot.settings.phone || '', date: d.date, balance: '' }) : `${S.boot.settings.company_display || ''}\n${docType(d.type)} ${d.number}\n${d.date}\n${(data.lines || []).map(l => `• ${l.name} × ${qtyf(l.qty)} = ${num(l.total ?? l.qty * l.price)}`).join('\n')}\n${t('total')}: ${money(d.total, cur)}`; const ph = (data.party_phone || '').replace(/\D/g, '').replace(/^0/, '964'); window.open(`https://wa.me/${ph}?text=${encodeURIComponent(txt)}`, '_blank'); };
   $('#void') && ($('#void').onclick = async () => { const r = await promptDlg(t('void'), t('void_reason')); if (r == null) return; try { await api('void', { id: d.id, reason: r }); toast('✓', 'good'); invalidate('product'); docView(host, id); } catch (e) { fail(e); } });
   $('#close') && ($('#close').onclick = async () => { await api('doc_status', { id: d.id, status: 'closed' }); docView(host, id); });
 }
@@ -121,7 +121,7 @@ async function editor(host, type, params) {
     $('#e-tot').innerHTML = `<div><small>${t('total')}</small><b>${money(tot, st.currency)}</b></div>${st.currency !== base() ? `<div><small>${base()}</small><b>${money(tot * st.rate)}</b></div>` : ''}${st.payments.length ? `<div><small>${t('paid')}</small><b>${money(paid)}</b></div><div><small>${t('remaining')}</small><b class="${tot * st.rate - paid > 0.5 ? 'bad-t' : 'good-t'}">${money(tot * st.rate - paid)}</b></div>` : ''}`;
   };
   const addProd = p => {
-    const price = isPurch ? (can('cost.view') ? +p.cost || 0 : 0) : p.gold_priced ? goldPrice(p) : (st.party?.price_list === 'wholesale' && +p.wholesale_price ? +p.wholesale_price : +p.price || 0);
+    const price = isPurch ? (can('cost.view') ? +p.cost || 0 : 0) : p.gold_priced ? goldPrice(p) : (st.party?.price_list === 'wholesale' && +p.wholesale_price ? basePriceOf(p, 'wholesale_price') : basePriceOf(p));
     st.lines.push({ product_id: p.id, name: p.name, qty: 1, price: st.currency === base() ? price : Math.round(price / st.rate * 100) / 100, discount: 0, serials: '', batch: '', expiry: '' }); drawLines();
   };
   picker($('#e-add'), { source: async () => products.filter(p => !p.archived), sub: p => `${p.sku || ''} · ${money(p.price)} · ${qtyf(p._stock)}`, onPick: p => { addProd(p); $('#e-add').value = ''; } });
