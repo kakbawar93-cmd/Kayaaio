@@ -109,10 +109,12 @@ try {
             }
             $u = one('SELECT * FROM users WHERE username=?', [$uname]);
             $ip = $_SERVER['REMOTE_ADDR'] ?? '';
-            $recent = (int)val("SELECT COUNT(*) FROM audit WHERE action='login_failed' AND ip=? AND at>?", [$ip, gmdate('Y-m-d H:i:s', time() - 600)]);
-            if ($recent >= 8) fail('too_many_attempts', 429);
+            // lockout is per device address AND username, so one person's wrong tries never lock everyone else out (shared Wi-Fi / mobile carrier NAT)
+            $since = gmdate('Y-m-d H:i:s', time() - 600);
+            $recent = (int)val("SELECT COUNT(*) FROM audit WHERE action='login_failed' AND ip=? AND ref=? AND at>?", [$ip, $uname, $since]);
+            if ($recent >= 8 || (int)val("SELECT COUNT(*) FROM audit WHERE action='login_failed' AND ip=? AND at>?", [$ip, $since]) >= 40) fail('too_many_attempts', 429);
             if (!$u || !$u['active'] || !password_verify((string)($in['password'] ?? ''), $u['pass_hash']) || str_starts_with($u['username'], 'pass:')) {
-                audit('login_failed', 'user', (string)($in['username'] ?? '')); fail('login_invalid', 401);
+                audit('login_failed', 'user', $uname); fail('login_invalid', 401);
             }
             q('UPDATE users SET last_login=?, failed=0 WHERE id=?', [now(), $u['id']]);
             q('DELETE FROM meta WHERE k=?', ['weakpw:' . $u['id']]); if (pw_problem((string)$in['password'], $u['username'])) ins('meta', ['k' => 'weakpw:' . $u['id'], 'v' => '1']);
