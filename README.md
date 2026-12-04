@@ -168,6 +168,13 @@ Change them in **Admin → Roles** (permission matrix and max discount %).
 - Settings centre with 12 tabs: business, brand, POS, inventory, currency & finance, printing, numbering, messages, security, industries, custom fields, system info.
 - Debt centre with ageing bars and WhatsApp reminders; USD-priced products auto-converted to IQD; smart quick-cash buttons; idle auto-lock; require-customer threshold; custom document prefixes.
 
+## Kaya Plus 1.1 (kx) — electronic payment gateways in Settings (2026-12-04)
+- **Settings → 💳 دەروازەی پارەدان** (`#/admin/settings?tab=pay`): one card per gateway — enable switch, test / live environment, credentials (secrets are write-only: stored on the server, never returned), cash box for receipts, callback URL, 🔌 connection test, test request, clear secrets.
+- Gateways: **FIB** (online-shop API, OAuth2), **FastPay** (QR vending: qr / status / validate / refund), **ZainCash** (merchant API v1, HS256 JWT, pay page shown as QR), **QiCard** (payment gateway, Basic auth + X-Terminal-Id, hosted card form shown as QR — beta; production API URL is entered in Settings).
+- **💳 پارەدانی ئەلیکترۆنی** (`#/kxpay`, old `#/kxfib` still works): request with gateway picker + keypad, QR drawn locally (`assets/js/kx-qr.js`, MIT qrcode-generator), live status every 3 s (the server always asks the provider; callbacks are never trusted), automatic receipt into that gateway's cash box, cancel, refund (FIB / FastPay / QiCard), per-gateway totals and filter.
+- Server: table `kx_pay` (Kaya Plus 1.0 FIB rows and settings are migrated automatically), actions `kx_pay_cfg_get|cfg_save|test|create|status|cancel|refund|list|link_doc`, public callback `kx_pub_pay_cb`; 1.0 `kx_fib_*` names still answer. Test / mock base URLs can be set in `config.php` (`kx_fib_base_stage`, `kx_fastpay_base_staging`, `kx_zaincash_base_test`, `kx_qicard_base_sandbox`, …).
+- `pay-done.html`: page the customer lands on after paying on the ZainCash / QiCard page.
+
 ## Kaya Plus 1.0 (kx) — added 2026-12-04
 - **Pay with FIB** (`#/kxfib`): QR / readable code / app link payment requests through the First Iraqi Bank online-shop API (OAuth2 client credentials, stage or production), live status, cancel, refund, server callback (`api/index.php?r=kx_pub_fib_cb`, always re-checked with FIB). Optional automatic customer receipt (payment_in) into the FIB cash box when paid. Floating "FIB QR" button on POS screens. Client secret stays on the server.
 - **Debt reminders** (`#/kxdebt`): aging list, one-tap WhatsApp reminder with an editable template, "send next" queue, FIB QR for the debt.

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ckb" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>پارەدان · Payment</title>
+<style>
+@font-face{font-family:Vazirmatn;src:url(assets/fonts/vazirmatn-arabic.woff2) format("woff2");unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF;font-display:swap}
+@font-face{font-family:Vazirmatn;src:url(assets/fonts/vazirmatn-latin.woff2) format("woff2");unicode-range:U+0000-00FF;font-display:swap}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:Vazirmatn,system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#f4f6f8;color:#1f2933;padding:20px}
+.c{max-width:420px;width:100%;background:#fff;border-radius:22px;padding:28px 22px;text-align:center;box-shadow:0 20px 50px -30px rgba(0,0,0,.4)}
+.i{font-size:64px;line-height:1}h1{font-size:1.3rem;margin:.6rem 0 .3rem}p{color:#5f6b76;margin:.3rem 0}.en{direction:ltr;font-size:.9rem}
+</style>
+</head>
+<body>
+<div class="c"><div class="i" id="i">✅</div><h1 id="t">سوپاس! پارەدانەکەت وەرگیرا</h1><p id="s">ئێستا دەتوانیت ئەم پەڕەیە دابخەیت — فرۆشیار ئاگادار دەکرێتەوە.</p><p class="en" id="e">Thank you — you can close this page now.</p></div>
+<script>
+// The shop never trusts this page: the server re-checks every payment with the provider. This page only tells the customer what happened.
+(function () {
+  var q = new URLSearchParams(location.search), st = "";
+  try { var t = q.get("token"); if (t) { var p = JSON.parse(decodeURIComponent(escape(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))))); st = String(p.status || ""); } } catch (e) {}
+  st = (st || q.get("status") || "").toLowerCase();
+  if (/fail|cancel|declin|error|expired/.test(st)) {
+    document.getElementById("i").textContent = "✖"; document.getElementById("t").textContent = "پارەدانەکە تەواو نەبوو";
+    document.getElementById("s").textContent = "دەتوانیت دووبارە هەوڵ بدەیتەوە یان شێوازێکی تر بەکاربهێنیت."; document.getElementById("e").textContent = "Payment was not completed.";
+  }
+})();
+</script>
+</body>
+</html>
