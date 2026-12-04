@@ -5,7 +5,7 @@ declare(strict_types=1);
 
 const INDUSTRIES = ['mobile' => 1, 'computer' => 1, 'supermarket' => 1, 'retail' => 1, 'clothing' => 1, 'cosmetics' => 1, 'pharmacy' => 1,
     'exchange' => 1, 'vape' => 1, 'realestate' => 1, 'automotive' => 1, 'furniture' => 1, 'construction' => 1, 'appliances' => 1, 'gold' => 1,
-    'bookshop' => 1, 'restaurant' => 1, 'wholesale' => 1, 'printing' => 1, 'online' => 1, 'hospitality' => 1, 'service' => 1];
+    'bookshop' => 1, 'restaurant' => 1, 'wholesale' => 1, 'printing' => 1, 'online' => 1, 'hospitality' => 1, 'service' => 1, 'heating' => 1];
 
 const NON_POSTING = ['quote', 'order', 'po', 'kot', 'delivery_note'];
 
@@ -172,8 +172,13 @@ function list_price(array $p, ?array $cust, float $rate, string $pl = 'retail'):
     }
     $pc = (string)($p['price_currency'] ?? '') ?: base_cur(); $k = $pc === base_cur() ? 1.0 : fx_rate($pc);
     $r = (float)($p['price'] ?? 0) * $k; $w = ((float)($p['wholesale_price'] ?? 0) * $k) ?: $r;
-    $wholesale = ($cust['price_list'] ?? '') === 'wholesale' || $pl === 'wholesale';
-    return [$r / $rate, $wholesale ? $w / $rate : $r / $rate];
+    $sp = $cust['special_prices'][$p['id'] ?? ''] ?? null; // negotiated customer price (base currency)
+    if ($sp !== null && $sp !== '' && (float)$sp > 0) return [$r / $rate, (float)$sp / $rate];
+    $tier = $pl !== 'retail' && $pl !== '' ? $pl : (string)($cust['price_list'] ?? 'retail');
+    $f = ['wholesale' => 'wholesale_price', 'master' => 'master_price', 'company' => 'company_price'][$tier] ?? null;
+    if (!$f) return [$r / $rate, $r / $rate];
+    $v = ((float)($p[$f] ?? 0) * $k) ?: $w;
+    return [$r / $rate, $v / $rate];
 }
 
 function load_party(?string $id): ?array {
@@ -219,6 +224,7 @@ function post_doc(array $in): array {
 
     $own = !db()->inTransaction();
     if ($own) db()->beginTransaction();
+    if ($own && !empty($in['client_uuid']) && ($__ex = val('SELECT id FROM docs WHERE company_id=? AND client_uuid=?', [cid(), (string)$in['client_uuid']]))) { db()->rollBack(); $__d = doc_get((string)$__ex); $__d['duplicate'] = true; return $__d; } // re-checked under the write lock: two retries arriving together still make one document
     try {
         if (in_array($type, NON_POSTING, true)) {
             foreach (($in['lines'] ?? []) as $l) {
@@ -511,7 +517,7 @@ function post_doc(array $in): array {
             'branch_id' => $in['branch_id'] ?? null, 'warehouse_id' => $wh ?: null, 'currency' => $cur, 'rate' => $rate, 'total' => r4($total), 'total_base' => r4($totalBase),
             'paid_base' => r4($paidBase), 'cost_base' => r4($costBase), 'status' => $status, 'client_uuid' => $in['client_uuid'] ?? null, 'user_id' => Ctx::$user['id'],
             'shift_id' => $shift['id'] ?? null, 'ref_id' => $doc['ref_id'] ?? ($in['ref_id'] ?? null), 'data' => jd($data), 'created_at' => now()]);
-        audit('post', $type, $doc['id'], ['total' => r2($total), 'currency' => $cur]);
+        audit('post', $type, $doc['id'], ['number' => (string)val('SELECT number FROM docs WHERE id=?', [$doc['id']]), 'total' => r2($total), 'currency' => $cur, 'party' => $data['party_name'] ?? '', 'paid_base' => r2($paidBase ?? 0), 'note' => $data['note'] ?? '']);
         if ($own) db()->commit();
     } catch (Throwable $e) {
         if ($own && db()->inTransaction()) db()->rollBack();
@@ -572,6 +578,7 @@ function void_doc(string $id, string $reason): array {
     if (!empty($s['lock_date']) && $d['date'] <= $s['lock_date']) fail('period_locked:' . $s['lock_date']);
     db()->beginTransaction();
     try {
+        if (q("UPDATE docs SET status='void' WHERE id=? AND status<>'void'", [$id])->rowCount() !== 1) fail('already_void'); // claim once: a double tap can never reverse twice
         $rev = ['id' => $id, 'date' => today()];
         foreach (all('SELECT * FROM stock_moves WHERE doc_id=?', [$id]) as $m) move($rev, $m['product_id'], $m['warehouse_id'], -(float)$m['qty'], (float)$m['cost_base'], $m['batch'], $m['expiry'], $m['serial']);
         foreach (all('SELECT * FROM journal WHERE doc_id=? AND date<>?', [$id, 'VOID']) as $j)
@@ -585,7 +592,7 @@ function void_doc(string $id, string $reason): array {
         foreach (($data['payments'] ?? []) as $py) if (!empty($py['giftcard'])) foreach (rec_list('giftcard') as $g) if ($g['code'] === $py['giftcard']) rec_save('giftcard', ['id' => $g['id'], 'balance' => (float)$g['balance'] + (float)$py['amount']], false);
         if ($d['type'] === 'giftcard_issue') foreach (rec_list('giftcard') as $g) if ($g['code'] === ($data['code'] ?? '')) rec_save('giftcard', ['id' => $g['id'], 'balance' => (float)$g['balance'] - (float)$d['total']], false);
         if ($d['type'] === 'depreciation') foreach (($data['lines'] ?? []) as $l) if ($a = rec_get((string)($l['asset_id'] ?? ''), 'asset')) rec_save('asset', ['id' => $a['id'], 'accumulated' => (float)$a['accumulated'] - (float)$l['total'], 'dep_months' => array_values(array_diff((array)($a['dep_months'] ?? []), [$data['month'] ?? '']))], false);
-        q("UPDATE docs SET status='void' WHERE id=?", [$id]); $data['void_reason'] = $reason; $data['void_by'] = Ctx::$user['name']; $data['void_at'] = now();
+        $data['void_reason'] = $reason; $data['void_by'] = Ctx::$user['name']; $data['void_at'] = now();
         q('UPDATE docs SET data=? WHERE id=?', [jd($data), $id]);
         audit('void', $d['type'], $id, ['number' => $d['number'], 'reason' => $reason]);
         db()->commit();

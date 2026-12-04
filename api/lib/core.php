@@ -3,7 +3,7 @@
 // Kaya POS & ERP 21 AIO — core: config, DB, helpers, auth, permissions
 declare(strict_types=1);
 
-const KAYA_VERSION = '21.7.0';
+const KAYA_VERSION = '21.8.0';
 date_default_timezone_set('Asia/Baghdad');
 
 function cfg(string $k, $def = null) {
@@ -22,6 +22,14 @@ function cfg(string $k, $def = null) {
     return $c[$k] ?? $def;
 }
 
+/* SQLite: write transactions start with BEGIN IMMEDIATE so two tills posting at once queue on busy_timeout instead of failing mid-way */
+class KayaSqlitePDO extends PDO {
+    private bool $tx = false;
+    public function beginTransaction(): bool { $this->exec('BEGIN IMMEDIATE'); $this->tx = true; return true; }
+    public function commit(): bool { $this->exec('COMMIT'); $this->tx = false; return true; }
+    public function rollBack(): bool { if ($this->tx) { $this->tx = false; $this->exec('ROLLBACK'); } return true; }
+    public function inTransaction(): bool { return $this->tx; }
+}
 function db(): PDO {
     static $pdo = null;
     if ($pdo) return $pdo;
@@ -30,7 +38,7 @@ function db(): PDO {
     } else {
         $path = cfg('db_path');
         if (!is_dir(dirname($path))) mkdir(dirname($path), 0775, true);
-        $pdo = new PDO('sqlite:' . $path);
+        $pdo = new KayaSqlitePDO('sqlite:' . $path);
         $pdo->exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=8000; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16000;');
     }
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
@@ -204,6 +212,7 @@ const ENTITY_PERMS = [
     'installment' => ['sales.view', 'sales.create'], 'project' => ['industry.use', 'industry.use'],
     'task' => [null, null], 'route' => ['industry.use', 'industry.use'], 'delivery' => ['sales.view', 'sales.create'],
     'document' => [null, null], 'contract' => ['industry.use', 'industry.use'], 'rental' => ['industry.use', 'industry.use'],
+    'heat_unit' => ['customers.view', 'customers.edit'], 'gold_mv' => ['customers.view', 'customers.edit'], 'gold_rate' => ['inventory.view', 'admin.settings'],
 ];
 function entity_ok(string $e): void { if (!isset(ENTITY_PERMS[$e])) fail('unknown_entity'); }
 function rec_get(string $id, ?string $entity = null): ?array {
@@ -219,7 +228,7 @@ function rec_save(string $entity, array $data, bool $audit = true): array {
         $merged = array_merge($old, $data);
         foreach (['id', '_entity', '_updated'] as $k) unset($merged[$k]);
         q('UPDATE records SET data=?, updated_at=?, label=? WHERE id=?', [jd($merged), now(), mb_substr((string)($merged['name'] ?? $merged['title'] ?? ''), 0, 190), $id]);
-        if ($audit) audit('update', $entity, $id, array_diff_key($data, ['image' => 1]));
+        if ($audit) { $__chg = []; foreach (array_diff_key($data, ['image' => 1, 'logo' => 1]) as $__k => $__v) { $__o = $old[$__k] ?? null; if ($__o != $__v) $__chg[$__k] = ['from' => $__o, 'to' => $__v]; } if ($__chg) audit('update', $entity, $id, ['name' => $merged['name'] ?? $merged['title'] ?? '', 'changes' => $__chg]); }
     } else {
         $id = $id ?: uid();
         ins('records', ['id' => $id, 'company_id' => cid(), 'entity' => $entity, 'data' => jd($data), 'label' => mb_substr((string)($data['name'] ?? $data['title'] ?? ''), 0, 190),

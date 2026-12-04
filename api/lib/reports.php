@@ -73,7 +73,7 @@ function rpt_statement(string $party): array {
     $p = rec_get($party); if (!$p) fail('party_not_found');
     $kind = $p['_entity']; $accs = $kind === 'supplier' ? ['2100'] : ($kind === 'employee' ? ['2400'] : ['1300', '1350']); $sign = $kind === 'customer' ? 1 : -1;
     $in = implode(',', array_fill(0, count($accs), '?'));
-    $rows = all("SELECT j.date, j.debit, j.credit, j.memo, d.number, d.type, d.id doc_id FROM journal j LEFT JOIN docs d ON d.id=j.doc_id WHERE j.company_id=? AND j.party_id=? AND j.account IN ($in) ORDER BY j.date, d.created_at", array_merge([cid(), $party], $accs));
+    $rows = all("SELECT j.date, j.debit, j.credit, j.memo, j.account, j.currency, j.fx_amount, j.rate, d.number, d.type, d.id doc_id FROM journal j LEFT JOIN docs d ON d.id=j.doc_id WHERE j.company_id=? AND j.party_id=? AND j.account IN ($in) ORDER BY j.date, d.created_at", array_merge([cid(), $party], $accs));
     $run = 0; foreach ($rows as &$r) { $run += $sign * ((float)$r['debit'] - (float)$r['credit']); $r['balance'] = r2($run); }
     return ['party' => $p, 'rows' => $rows, 'balance' => r2($run)];
 }

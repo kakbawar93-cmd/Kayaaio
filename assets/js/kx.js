@@ -1,35 +1,6 @@
 /*! Kaya Plus (kx) 1.1 — electronic payments (FIB · FastPay · ZainCash · QiCard) set up in Settings, QR / code / link requests with live status,
     automatic receipts, refunds; debt reminders with customer statement links.
-    Shared by Kaya POS & ERP 21 AIO, Shova and Kaya Gold. © 2024-2026 KayaPC Team · Ibrahim Qandily · www.kayapc.org */
-import { S, api, list, modal, toast, fail, esc, money, num, can, uuid, waPhone, confirmDlg } from "./core.js";
-import qrcode from "./kx-qr.js";
-
-const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const st = () => (S.boot && S.boot.settings) || {};
-const shopName = () => st().company_display || st().company_name || "";
-const any = (...p) => p.some(x => can(x));
-const ERR = {
-  pay_not_configured: "دەروازەکە ڕێکنەخراوە — زانیارییەکانی لە ڕێکخستن ← دەروازەی پارەدان پڕ بکەوە", pay_disabled: "ئەم دەروازەیە ناچالاکە", pay_auth_failed: "ناوی بەکارهێنەر / کلیل / وشەی نهێنی هەڵەیە",
-  pay_network: "پەیوەندی بە دەروازەکەوە نەکرا", pay_error: "دەروازەکە هەڵەی گەڕاندەوە", pay_curl_missing: "سێرڤەر cURLی نییە", amount_invalid: "بڕ کەمترە لە کەمترین بڕی ئەم دەروازەیە",
-  pay_not_cancelable: "ئەم پارەدانە ناتوانرێت هەڵبوەشێتەوە", pay_not_refundable: "ناتوانرێت بگەڕێندرێتەوە", pay_refund_no_phone: "ژمارەی پارەدەر نەزانراوە — گەڕاندنەوە لە داشبۆردی FastPay بکە",
-  pay_refund_unsupported: "ئەم دەروازەیە گەڕاندنەوەی ئۆنلاینی نییە — لە داشبۆردی دەروازەکە بیکە", pay_url_https: "ناونیشانی API دەبێت بە https:// دەست پێبکات", cashbox_not_found: "سندوق نەدۆزرایەوە",
-  pay_provider_unknown: "دەروازەی نەناسراو", link_expired: "لینکەکە بەسەرچووە",
-  fib_not_configured: "FIB ڕێکنەخراوە", fib_disabled: "FIB ناچالاکە", fib_auth_failed: "FIB: Client ID یان Secret هەڵەیە", fib_curl_missing: "سێرڤەر cURLی نییە", fib_not_cancelable: "ئەم پارەدانە ناتوانرێت هەڵبوەشێتەوە" };
-const why = e => { const m = String((e && e.message) || e || ""); const k = Object.keys(ERR).find(x => m.startsWith(x)); return k ? ERR[k] + (m.length > k.length ? " (" + m.slice(k.length + 1) + ")" : "") : m; };
-const bad = e => toast(why(e), "bad", 6000);
-
-/* provider look + help (credentials are entered in Settings and stay on the server) */
-const PV = {
-  fib: { label: "FIB", c1: "#14b8a6", c2: "#0b7f8a", logo: "🏦", how: "لە بانکی یەکەمی عێراقی (FIB) داوای پەیوەستبوون بکە (FIB Online Shop / Payment API) ← Client ID و Client Secret دەدەن. کڕیار بە ئەپی FIB QR سکان دەکات یان کۆد دەنووسێت.", tip: "کەمترین بڕ ٢٥٠ دینار · گەڕاندنەوە تا ٧ ڕۆژ" },
-  fastpay: { label: "FastPay", c1: "#f43f5e", c2: "#be123c", logo: "⚡", how: "وەک بازرگان لە FastPay تۆمار بکە (Merchant ← QR Vending) ← Store ID و Store Password دەدەن. کڕیار بە ئەپی FastPay QR سکان دەکات.", tip: "کەمترین بڕ ١٬٠٠٠ دینار · QR بۆ ١٥ خولەک" },
-  zaincash: { label: "ZainCash", c1: "#a855f7", c2: "#6b21a8", logo: "📱", how: "لە زەین کاش داوای هەژماری بازرگانی بکە ← ژمارەی جزدان (MSISDN)، Merchant ID و Secret دەدەن. کڕیار QR سکان دەکات و لە پەڕەی زەین کاش پارە دەدات.", tip: "کەمترین بڕ ٢٥٠ دینار · گەڕاندنەوە لە داشبۆردی زەین کاش" },
-  qicard: { label: "QiCard", c1: "#f59e0b", c2: "#b45309", logo: "💳", how: "بۆ وەرگرتنی پارە بە کارتی کی کارد / Visa / Mastercard. Username، Password و Terminal ID لە QiCard (Payment Gateway) وەربگرە؛ بۆ Production ناونیشانی API کە پێت دەدەن بنووسە.", tip: "Beta · پەڕەی کارت لە QR یان لینکەوە دەکرێتەوە" },
-};
-const pv = p => PV[p] || { label: p, c1: "#64748b", c2: "#334155", logo: "💳", how: "", tip: "" };
-
-/* ---------------- styles (one block, light + dark) ---------------- */
-const css = document.createElement("style");
-css.textContent = `
+    Shared by Kaya POS & ERP 21 AIO, Shova and Kaya Gold. © 2024-2026 KayaPC Team · Ibrahim Qandily · www.kayapc.org */import{S as D,api as f,list as et,modal as L,toast as y,esc as d,money as h,num as q,can as $,waPhone as nt,confirmDlg as Q}from"./core.js";import it from"./kx-qr.js";const m=(t,e=document)=>e.querySelector(t),x=(t,e=document)=>[...e.querySelectorAll(t)],V=()=>D.boot&&D.boot.settings||{},F=()=>V().company_display||V().company_name||"",P=(...t)=>t.some(e=>$(e)),U={pay_not_configured:"دەروازەکە ڕێکنەخراوە — زانیارییەکانی لە ڕێکخستن ← دەروازەی پارەدان پڕ بکەوە",pay_disabled:"ئەم دەروازەیە ناچالاکە",pay_auth_failed:"ناوی بەکارهێنەر / کلیل / وشەی نهێنی هەڵەیە",pay_network:"پەیوەندی بە دەروازەکەوە نەکرا",pay_error:"دەروازەکە هەڵەی گەڕاندەوە",pay_curl_missing:"سێرڤەر cURLی نییە",amount_invalid:"بڕ کەمترە لە کەمترین بڕی ئەم دەروازەیە",pay_not_cancelable:"ئەم پارەدانە ناتوانرێت هەڵبوەشێتەوە",pay_not_refundable:"ناتوانرێت بگەڕێندرێتەوە",pay_refund_no_phone:"ژمارەی پارەدەر نەزانراوە — گەڕاندنەوە لە داشبۆردی FastPay بکە",pay_refund_unsupported:"ئەم دەروازەیە گەڕاندنەوەی ئۆنلاینی نییە — لە داشبۆردی دەروازەکە بیکە",pay_url_https:"ناونیشانی API دەبێت بە https:// دەست پێبکات",cashbox_not_found:"سندوق نەدۆزرایەوە",pay_provider_unknown:"دەروازەی نەناسراو",link_expired:"لینکەکە بەسەرچووە",fib_not_configured:"FIB ڕێکنەخراوە",fib_disabled:"FIB ناچالاکە",fib_auth_failed:"FIB: Client ID یان Secret هەڵەیە",fib_curl_missing:"سێرڤەر cURLی نییە",fib_not_cancelable:"ئەم پارەدانە ناتوانرێت هەڵبوەشێتەوە"},R=t=>{const e=String(t&&t.message||t||""),r=Object.keys(U).find(c=>e.startsWith(c));return r?U[r]+(e.length>r.length?" ("+e.slice(r.length+1)+")":""):e},_=t=>y(R(t),"bad",6e3),st={fib:{label:"FIB",c1:"#14b8a6",c2:"#0b7f8a",logo:"🏦",how:"لە بانکی یەکەمی عێراقی (FIB) داوای پەیوەستبوون بکە (FIB Online Shop / Payment API) ← Client ID و Client Secret دەدەن. کڕیار بە ئەپی FIB QR سکان دەکات یان کۆد دەنووسێت.",tip:"کەمترین بڕ ٢٥٠ دینار · گەڕاندنەوە تا ٧ ڕۆژ"},fastpay:{label:"FastPay",c1:"#f43f5e",c2:"#be123c",logo:"⚡",how:"وەک بازرگان لە FastPay تۆمار بکە (Merchant ← QR Vending) ← Store ID و Store Password دەدەن. کڕیار بە ئەپی FastPay QR سکان دەکات.",tip:"کەمترین بڕ ١٬٠٠٠ دینار · QR بۆ ١٥ خولەک"},zaincash:{label:"ZainCash",c1:"#a855f7",c2:"#6b21a8",logo:"📱",how:"لە زەین کاش داوای هەژماری بازرگانی بکە ← ژمارەی جزدان (MSISDN)، Merchant ID و Secret دەدەن. کڕیار QR سکان دەکات و لە پەڕەی زەین کاش پارە دەدات.",tip:"کەمترین بڕ ٢٥٠ دینار · گەڕاندنەوە لە داشبۆردی زەین کاش"},qicard:{label:"QiCard",c1:"#f59e0b",c2:"#b45309",logo:"💳",how:"بۆ وەرگرتنی پارە بە کارتی کی کارد / Visa / Mastercard. Username، Password و Terminal ID لە QiCard (Payment Gateway) وەربگرە؛ بۆ Production ناونیشانی API کە پێت دەدەن بنووسە.",tip:"Beta · پەڕەی کارت لە QR یان لینکەوە دەکرێتەوە"}},v=t=>st[t]||{label:t,c1:"#64748b",c2:"#334155",logo:"💳",how:"",tip:""},J=document.createElement("style");J.textContent=`
 .kx-qr{display:flex;flex-direction:column;align-items:center;gap:.6rem;text-align:center}
 .kx-qr img,.kx-qr .kx-svg{width:min(260px,70vw);height:auto;border-radius:16px;background:#fff;padding:10px;box-shadow:0 8px 30px -12px rgba(0,0,0,.35)}
 .kx-qr .kx-svg svg{display:block;width:100%;height:auto}
@@ -64,256 +35,39 @@ css.textContent = `
 .kx-state i.ok{background:#dcf5ea;color:#0f7a5f}.kx-state i.no{background:#fde2e6;color:#9f1d3a}
 .kx-cb{font-size:.75rem;direction:ltr;user-select:all;word-break:break-all;opacity:.75}
 .kx-tabs{display:flex;flex-wrap:wrap;gap:.35rem;margin:.6rem 0}.kx-tabs button{padding:.35rem .8rem;border-radius:999px;border:1px solid var(--border,#e5e7eb);background:var(--card,#fff);color:inherit;font-weight:700;cursor:pointer}.kx-tabs button.on{background:var(--accent,#0b7f8a);color:#fff;border-color:transparent}
-`;
-document.head.appendChild(css);
-
-/* ================================================================ electronic payments ================================================================ */
-let on = null; // cached list of enabled providers [{provider,name,min}]
-async function enabled(force) { if (on && !force) return on; try { on = (await api("kx_version")).providers || []; } catch { on = []; } return on; }
-const fibEnabled = async f => (await enabled(f)).some(x => x.provider === "fib");
-const STATUS = { UNPAID: "⏳ چاوەڕێی پارەدان", PAID: "✅ پارە درا", DECLINED: "✖ هەڵوەشاوە / بەسەرچوو", REFUNDED: "↩ گەڕێندرایەوە" };
-const chip = s => `<span class="kx-st ${esc(s)}">${STATUS[s] || esc(s)}</span>`;
-const badge = p => { const v = pv(p); return `<span class="kx-badge" style="--kc1:${v.c1};--kc2:${v.c2}">${v.logo} ${esc(v.label)}</span>`; };
-const LAST = "kx_pay_last";
-function qrSvg(text) { try { const q = qrcode(0, "M"); q.addData(String(text)); q.make(); return q.createSvgTag({ cellSize: 6, margin: 2, scalable: true }); } catch { return ""; } }
-
-/** gateway setup — rendered as a tab inside Settings, and in a dialog from the payments page */
-async function gatewayPanel(el, after) {
-  if (!can("admin.settings")) { el.innerHTML = `<p class="muted">تەنها بەڕێوەبەر دەتوانێت دەروازەکان ڕێک بخات.</p>`; return; }
-  el.innerHTML = `<div class="loading">…</div>`;
-  let cfg; try { cfg = await api("kx_pay_cfg_get"); } catch (e) { el.innerHTML = `<p class="muted">${esc(why(e))}</p>`; return; }
-  const boxes = (S.boot.cashboxes || []).filter(b => b.active !== false && (b.currency || "IQD") === "IQD");
-  const card = c => {
-    const v = pv(c.provider), guess = c.cashbox_id || (boxes.find(b => new RegExp(v.label, "i").test(b.name)) || {}).id || "";
-    const fields = Object.entries(c.fields).map(([f, lbl]) => {
-      const sec = c.secret_fields.includes(f), hid = f === "base_url" && c.env !== "prod";
-      return `<label class="fld" data-f="${f}" ${hid ? "hidden" : ""}><span>${esc(lbl)}${sec && c["has_" + f] ? " · ✓ پاشەکەوت کراوە (بەتاڵی بهێڵە بۆ نەگۆڕین)" : ""}</span><input name="${f}" dir="ltr" ${sec ? `type="password" autocomplete="new-password" placeholder="${c["has_" + f] ? "••••••••" : ""}"` : `autocomplete="off" value="${esc(c[f] || "")}"`} ${f === "base_url" ? `placeholder="https://…/api/v1"` : ""}></label>`;
-    }).join("");
-    return `<div class="kx-gcard" data-p="${c.provider}" style="--kc1:${v.c1};--kc2:${v.c2}">
-      <div class="kx-ghead"><span class="lg">${v.logo}</span><div><h3>${esc(c.name)}</h3><small>${esc(v.tip)}</small></div>
-        <label class="kx-sw"><input type="checkbox" name="enabled" ${c.enabled ? "checked" : ""}> چالاک</label></div>
+`,document.head.appendChild(J);let E=null;async function T(t){if(E&&!t)return E;try{E=(await f("kx_version")).providers||[]}catch{E=[]}return E}const yt=async t=>(await T(t)).some(e=>e.provider==="fib"),ot={UNPAID:"⏳ چاوەڕێی پارەدان",PAID:"✅ پارە درا",DECLINED:"✖ هەڵوەشاوە / بەسەرچوو",REFUNDED:"↩ گەڕێندرایەوە"},A=t=>`<span class="kx-st ${d(t)}">${ot[t]||d(t)}</span>`,I=t=>{const e=v(t);return`<span class="kx-badge" style="--kc1:${e.c1};--kc2:${e.c2}">${e.logo} ${d(e.label)}</span>`},W="kx_pay_last";function X(t){try{const e=it(0,"M");return e.addData(String(t)),e.make(),e.createSvgTag({cellSize:6,margin:2,scalable:!0})}catch{return""}}async function C(t,e){if(!$("admin.settings")){t.innerHTML='<p class="muted">تەنها بەڕێوەبەر دەتوانێت دەروازەکان ڕێک بخات.</p>';return}t.innerHTML='<div class="loading">…</div>';let r;try{r=await f("kx_pay_cfg_get")}catch(i){t.innerHTML=`<p class="muted">${d(R(i))}</p>`;return}const c=(D.boot.cashboxes||[]).filter(i=>i.active!==!1&&(i.currency||"IQD")==="IQD"),s=i=>{const u=v(i.provider),o=i.cashbox_id||(c.find(a=>new RegExp(u.label,"i").test(a.name))||{}).id||"",p=Object.entries(i.fields).map(([a,l])=>{const n=i.secret_fields.includes(a),k=a==="base_url"&&i.env!=="prod";return`<label class="fld" data-f="${a}" ${k?"hidden":""}><span>${d(l)}${n&&i["has_"+a]?" · ✓ پاشەکەوت کراوە (بەتاڵی بهێڵە بۆ نەگۆڕین)":""}</span><input name="${a}" dir="ltr" ${n?`type="password" autocomplete="new-password" placeholder="${i["has_"+a]?"••••••••":""}"`:`autocomplete="off" value="${d(i[a]||"")}"`} ${a==="base_url"?'placeholder="https://…/api/v1"':""}></label>`}).join("");return`<div class="kx-gcard" data-p="${i.provider}" style="--kc1:${u.c1};--kc2:${u.c2}">
+      <div class="kx-ghead"><span class="lg">${u.logo}</span><div><h3>${d(i.name)}</h3><small>${d(u.tip)}</small></div>
+        <label class="kx-sw"><input type="checkbox" name="enabled" ${i.enabled?"checked":""}> چالاک</label></div>
       <div class="kx-gbody">
-        <div class="kx-state">${c.enabled ? `<i class="ok">● چالاکە</i>` : `<i>○ ناچالاک</i>`}${c.ready ? `<i class="ok">✓ زانیاری تەواوە</i>` : `<i class="no">زانیاری ناتەواوە</i>`}${c.tested_at ? `<i class="ok">🔌 تاقیکرایەوە ${esc(String(c.tested_at).slice(0, 10))}</i>` : ""}${c.env && /prod|live/.test(c.env) ? `<i class="ok">ڕاستەقینە</i>` : `<i>تاقیکردنەوە</i>`}</div>
-        <p class="muted sm" style="margin:0">${esc(v.how)}</p>
-        <label class="fld"><span>ژینگە</span><select name="env">${Object.entries(c.envs).map(([k, l]) => `<option value="${k}" ${k === c.env ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
-        ${fields}
-        <label class="fld"><span>سندوق (پارەی وەرگیراو لێرە تۆمار دەکرێت)</span><select name="cashbox_id"><option value="">—</option>${boxes.map(b => `<option value="${b.id}" ${b.id === guess ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select></label>
-        <div class="kx-cb">Callback: ${esc(c.callback)}</div>
+        <div class="kx-state">${i.enabled?'<i class="ok">● چالاکە</i>':"<i>○ ناچالاک</i>"}${i.ready?'<i class="ok">✓ زانیاری تەواوە</i>':'<i class="no">زانیاری ناتەواوە</i>'}${i.tested_at?`<i class="ok">🔌 تاقیکرایەوە ${d(String(i.tested_at).slice(0,10))}</i>`:""}${i.env&&/prod|live/.test(i.env)?'<i class="ok">ڕاستەقینە</i>':"<i>تاقیکردنەوە</i>"}</div>
+        <p class="muted sm" style="margin:0">${d(u.how)}</p>
+        <label class="fld"><span>ژینگە</span><select name="env">${Object.entries(i.envs).map(([a,l])=>`<option value="${a}" ${a===i.env?"selected":""}>${d(l)}</option>`).join("")}</select></label>
+        ${p}
+        <label class="fld"><span>سندوق (پارەی وەرگیراو لێرە تۆمار دەکرێت)</span><select name="cashbox_id"><option value="">—</option>${c.map(a=>`<option value="${a.id}" ${a.id===o?"selected":""}>${d(a.name)}</option>`).join("")}</select></label>
+        <div class="kx-cb">Callback: ${d(i.callback)}</div>
       </div>
-      <div class="kx-gfoot"><button type="button" class="btn primary" data-a="save">💾 پاشەکەوت</button><button type="button" class="btn ghost" data-a="test">🔌 تاقیکردنەوە</button>${c.enabled && c.ready ? `<button type="button" class="btn ghost" data-a="try">📲 داواکاری تاقیکاری</button>` : ""}${c.secret_fields.some(f => c["has_" + f]) ? `<button type="button" class="btn ghost" data-a="clear" title="سڕینەوەی نهێنییەکان">🗑</button>` : ""}</div></div>`;
-  };
-  el.innerHTML = `<div class="row between wrap" style="margin-bottom:.6rem"><div><h2 style="margin:0">💳 دەروازەکانی پارەدانی ئەلیکترۆنی</h2>
+      <div class="kx-gfoot"><button type="button" class="btn primary" data-a="save">💾 پاشەکەوت</button><button type="button" class="btn ghost" data-a="test">🔌 تاقیکردنەوە</button>${i.enabled&&i.ready?'<button type="button" class="btn ghost" data-a="try">📲 داواکاری تاقیکاری</button>':""}${i.secret_fields.some(a=>i["has_"+a])?'<button type="button" class="btn ghost" data-a="clear" title="سڕینەوەی نهێنییەکان">🗑</button>':""}</div></div>`};t.innerHTML=`<div class="row between wrap" style="margin-bottom:.6rem"><div><h2 style="margin:0">💳 دەروازەکانی پارەدانی ئەلیکترۆنی</h2>
      <p class="muted sm" style="margin:.2rem 0 0">کڕیار بە مۆبایل QR سکان دەکات و سیستەم خۆکار دەزانێت کە پارە درا — پسوڵەی وەرگرتن خۆکار تۆمار دەبێت. نهێنییەکان تەنها لەسەر سێرڤەر هەڵدەگیرێن و هەرگیز نیشان نادرێنەوە.</p></div>
-     ${cfg.curl ? "" : `<b class="bad-t">⚠ cURL لەسەر سێرڤەر نییە</b>`}</div><div class="kx-gw">${cfg.providers.map(card).join("")}</div>
-     <p class="muted sm" style="margin-top:.8rem">💡 سەرەتا لە ژینگەی <b>تاقیکردنەوە</b> تاقی بکەرەوە، پاشان بگۆڕە بۆ <b>ڕاستەقینە</b>. باشترە بۆ هەر دەروازەیەک سندوقێکی جیا دروست بکەیت (بۆ نموونە «FIB»، «FastPay») بۆ ئەوەی کۆتایی ڕۆژ ڕێک بێت.</p>`;
-  $$(".kx-gcard", el).forEach(cd => {
-    const p = cd.dataset.p, val = () => { const o = { provider: p }; $$("input,select", cd).forEach(i => { o[i.name] = i.type === "checkbox" ? i.checked : i.value.trim(); }); return o; };
-    const env = $("[name=env]", cd), bu = $("[data-f=base_url]", cd); if (bu) env.onchange = () => { bu.hidden = env.value !== "prod"; };
-    const busy = async (b, fn) => { b.disabled = true; try { await fn(); } catch (e) { bad(e); } finally { b.disabled = false; } };
-    const redraw = () => { on = null; gatewayPanel(el, after); fab(); after && after(); };
-    $("[data-a=save]", cd).onclick = e => busy(e.currentTarget, async () => { await api("kx_pay_cfg_save", val()); toast("✓ " + pv(p).label + " پاشەکەوت کرا", "good"); redraw(); });
-    $("[name=enabled]", cd).onchange = e => busy(e.currentTarget, async () => { await api("kx_pay_cfg_save", { provider: p, enabled: e.target.checked }); toast(e.target.checked ? "✓ چالاک کرا" : "ناچالاک کرا", "good"); redraw(); });
-    $("[data-a=test]", cd).onclick = e => busy(e.currentTarget, async () => { await api("kx_pay_cfg_save", val()); const r = await api("kx_pay_test", { provider: p }); toast("✓ پەیوەندی بە " + pv(p).label + " سەرکەوتوو بوو — زانیارییەکان قبوڵکران", "good", 6000); redraw(); });
-    const tr = $("[data-a=try]", cd); if (tr) tr.onclick = () => payRequest({ provider: p, amount: 1000, note: "تاقیکردنەوە" });
-    const cl = $("[data-a=clear]", cd); if (cl) cl.onclick = async () => { if (!await confirmDlg("نهێنییەکانی " + pv(p).label + " دەسڕدرێنەوە و دەروازەکە ناچالاک دەبێت.", "سڕینەوە")) return; busy(cl, async () => { await api("kx_pay_cfg_save", { provider: p, clear_secret: 1, enabled: false }); redraw(); }); };
-  });
-}
-function gatewayDialog(after) { const m = modal("💳 ڕێکخستنی دەروازەکانی پارەدان", `<div id="kx-gwp"></div>`, { wide: true }); gatewayPanel(m.$("#kx-gwp"), after); }
-
-/* add a «💳 دەروازەی پارەدان» tab to AIO's Settings page (same tab look; our pane sits next to the built-in ones) */
-function settingsTab() {
-  const tabs = $(".set-tabs"); if (!tabs || $("[data-kxtab]", tabs) || !can("admin.settings")) return;
-  const wrap = tabs.closest(".set-wrap") || tabs.parentElement, form = $(".set-panes", wrap) || wrap;
-  const b = document.createElement("button"); b.type = "button"; b.dataset.kxtab = "1"; b.innerHTML = `<b style="font-size:1.1rem">💳</b><span>دەروازەی پارەدان</span>`;
-  const pane = document.createElement("section"); pane.dataset.kxpane = "1"; pane.hidden = true; form.after ? form.after(pane) : wrap.appendChild(pane);
-  const show = () => { $$("[data-tab]", tabs).forEach(x => x.classList.remove("on")); b.classList.add("on"); $$("[data-pane]", wrap).forEach(s => s.hidden = true); form.hidden = true; pane.hidden = false; gatewayPanel(pane); };
-  b.onclick = show; tabs.appendChild(b);
-  $$("[data-tab]", tabs).forEach(x => x.addEventListener("click", () => { b.classList.remove("on"); pane.hidden = true; form.hidden = false; }));
-  if (/[?&]tab=pay\b/.test(location.hash)) show();
-}
-new MutationObserver(() => { if (/^#\/(admin\/)?settings/.test(location.hash)) settingsTab(); }).observe(document.documentElement, { childList: true, subtree: true });
-
-/** amount entry (big number + keypad) + gateway picker → create payment → QR */
-export async function payRequest(pre = {}) {
-  const prov = await enabled(true);
-  if (!prov.length) { if (can("admin.settings")) { toast("سەرەتا دەروازەیەکی پارەدان ڕێک بخە", "warn"); return gatewayDialog(() => {}); } return toast("هیچ دەروازەیەکی پارەدان چالاک نییە", "bad"); }
-  let sel = (prov.find(x => x.provider === pre.provider) || prov.find(x => x.provider === (localStorage.getItem(LAST) || "")) || prov[0]).provider;
-  let customers = []; try { if (can("customers.view")) customers = (await list("customer")).filter(c => c.active !== false && !c.walk_in); } catch {}
-  const m = modal("💳 داواکردنی پارە (QR)", `${prov.length > 1 ? `<div class="kx-pick">${prov.map(x => { const v = pv(x.provider); return `<button type="button" data-pv="${x.provider}" style="--kc1:${v.c1}">${v.logo} ${esc(v.label)}</button>`; }).join("")}</div>` : `<div class="kx-pick">${badge(sel)}</div>`}
-    <input id="kq-a" class="kx-num" inputmode="numeric" placeholder="0" value="${pre.amount ? Math.round(pre.amount) : ""}">
-    <div class="kx-pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, "000", 0, "⌫"].map(k => `<button type="button" data-k="${k}">${k}</button>`).join("")}</div>
+     ${r.curl?"":'<b class="bad-t">⚠ cURL لەسەر سێرڤەر نییە</b>'}</div><div class="kx-gw">${r.providers.map(s).join("")}</div>
+     <p class="muted sm" style="margin-top:.8rem">💡 سەرەتا لە ژینگەی <b>تاقیکردنەوە</b> تاقی بکەرەوە، پاشان بگۆڕە بۆ <b>ڕاستەقینە</b>. باشترە بۆ هەر دەروازەیەک سندوقێکی جیا دروست بکەیت (بۆ نموونە «FIB»، «FastPay») بۆ ئەوەی کۆتایی ڕۆژ ڕێک بێت.</p>`,x(".kx-gcard",t).forEach(i=>{const u=i.dataset.p,o=()=>{const g={provider:u};return x("input,select",i).forEach(w=>{g[w.name]=w.type==="checkbox"?w.checked:w.value.trim()}),g},p=m("[name=env]",i),a=m("[data-f=base_url]",i);a&&(p.onchange=()=>{a.hidden=p.value!=="prod"});const l=async(g,w)=>{g.disabled=!0;try{await w()}catch(at){_(at)}finally{g.disabled=!1}},n=()=>{E=null,C(t,e),j(),e&&e()};m("[data-a=save]",i).onclick=g=>l(g.currentTarget,async()=>{await f("kx_pay_cfg_save",o()),y("✓ "+v(u).label+" پاشەکەوت کرا","good"),n()}),m("[name=enabled]",i).onchange=g=>l(g.currentTarget,async()=>{await f("kx_pay_cfg_save",{provider:u,enabled:g.target.checked}),y(g.target.checked?"✓ چالاک کرا":"ناچالاک کرا","good"),n()}),m("[data-a=test]",i).onclick=g=>l(g.currentTarget,async()=>{await f("kx_pay_cfg_save",o());const w=await f("kx_pay_test",{provider:u});y("✓ پەیوەندی بە "+v(u).label+" سەرکەوتوو بوو — زانیارییەکان قبوڵکران","good",6e3),n()});const k=m("[data-a=try]",i);k&&(k.onclick=()=>S({provider:u,amount:1e3,note:"تاقیکردنەوە"}));const b=m("[data-a=clear]",i);b&&(b.onclick=async()=>{await Q("نهێنییەکانی "+v(u).label+" دەسڕدرێنەوە و دەروازەکە ناچالاک دەبێت.","سڕینەوە")&&l(b,async()=>{await f("kx_pay_cfg_save",{provider:u,clear_secret:1,enabled:!1}),n()})})})}function z(t){const e=L("💳 ڕێکخستنی دەروازەکانی پارەدان",'<div id="kx-gwp"></div>',{wide:!0});C(e.$("#kx-gwp"),t)}function rt(){const t=m(".set-tabs");if(!t||m("[data-kxtab]",t)||!$("admin.settings"))return;const e=t.closest(".set-wrap")||t.parentElement,r=m(".set-panes",e)||e,c=document.createElement("button");c.type="button",c.dataset.kxtab="1",c.innerHTML='<b style="font-size:1.1rem">💳</b><span>دەروازەی پارەدان</span>';const s=document.createElement("section");s.dataset.kxpane="1",s.hidden=!0,r.after?r.after(s):e.appendChild(s);const i=()=>{x("[data-tab]",t).forEach(u=>u.classList.remove("on")),c.classList.add("on"),x("[data-pane]",e).forEach(u=>u.hidden=!0),r.hidden=!0,s.hidden=!1,C(s)};c.onclick=i,t.appendChild(c),x("[data-tab]",t).forEach(u=>u.addEventListener("click",()=>{c.classList.remove("on"),s.hidden=!0,r.hidden=!1})),/[?&]tab=pay\b/.test(location.hash)&&i()}new MutationObserver(()=>{/^#\/(admin\/)?settings/.test(location.hash)&&rt()}).observe(document.documentElement,{childList:!0,subtree:!0});async function S(t={}){const e=await T(!0);if(!e.length)return $("admin.settings")?(y("سەرەتا دەروازەیەکی پارەدان ڕێک بخە","warn"),z(()=>{})):y("هیچ دەروازەیەکی پارەدان چالاک نییە","bad");let r=(e.find(a=>a.provider===t.provider)||e.find(a=>a.provider===(localStorage.getItem(W)||""))||e[0]).provider,c=[];try{$("customers.view")&&(c=(await et("customer")).filter(a=>a.active!==!1&&!a.walk_in))}catch{}const s=L("💳 داواکردنی پارە (QR)",`${e.length>1?`<div class="kx-pick">${e.map(a=>{const l=v(a.provider);return`<button type="button" data-pv="${a.provider}" style="--kc1:${l.c1}">${l.logo} ${d(l.label)}</button>`}).join("")}</div>`:`<div class="kx-pick">${I(r)}</div>`}
+    <input id="kq-a" class="kx-num" inputmode="numeric" placeholder="0" value="${t.amount?Math.round(t.amount):""}">
+    <div class="kx-pad">${[1,2,3,4,5,6,7,8,9,"000",0,"⌫"].map(a=>`<button type="button" data-k="${a}">${a}</button>`).join("")}</div>
     <p class="muted sm center" id="kq-min"></p>
     <div class="grid-form" style="margin-top:.5rem">
-     <label class="fld"><span>کڕیار (ئارەزوومەندانە)</span><input id="kq-c" list="kq-cl" placeholder="ناو یان مۆبایل…" value="${esc(pre.party_name || "")}"><datalist id="kq-cl">${customers.slice(0, 800).map(c => `<option value="${esc(c.name)}${c.phone ? " · " + esc(c.phone) : ""}">`).join("")}</datalist></label>
-     <label class="fld"><span>تێبینی (لە ئەپی کڕیار دەردەکەوێت)</span><input id="kq-n" maxlength="50" value="${esc(pre.note || "")}"></label>
-     <label class="fld check"><input type="checkbox" id="kq-r" ${pre.party_id ? "checked" : ""}><span>کاتێک پارە درا، خۆکار وەک پارەی وەرگیراو لە کڕیار تۆمار بکە</span></label></div>`,
-    { foot: `<button class="btn primary big" id="kq-ok">📲 دروستکردنی QR</button>` });
-  const min = () => (prov.find(x => x.provider === sel) || {}).min || 250;
-  const pick = () => { m.$$("[data-pv]").forEach(b => b.classList.toggle("on", b.dataset.pv === sel)); m.$("#kq-min").textContent = "کەمترین بڕ: " + money(min()); };
-  m.$$("[data-pv]").forEach(b => b.onclick = () => { sel = b.dataset.pv; pick(); }); pick();
-  const inp = m.$("#kq-a"); const fmt = () => { const v = inp.value.replace(/[^\d]/g, ""); inp.value = v ? Number(v).toLocaleString("en-US") : ""; };
-  m.$$("[data-k]").forEach(b => b.onclick = () => { let v = inp.value.replace(/[^\d]/g, ""); v = b.dataset.k === "⌫" ? v.slice(0, -1) : v + b.dataset.k; inp.value = v; fmt(); });
-  inp.oninput = fmt; fmt(); setTimeout(() => inp.focus(), 60);
-  m.$("#kq-ok").onclick = async () => {
-    const amount = Number(inp.value.replace(/[^\d]/g, "")); if (!(amount >= min())) return toast(ERR.amount_invalid + " (" + money(min()) + ")", "bad");
-    const cv = m.$("#kq-c").value.trim(), cust = pre.party_id ? { id: pre.party_id, name: pre.party_name } : customers.find(c => cv && (cv === c.name || cv.startsWith(c.name + " · ")));
-    const auto = m.$("#kq-r").checked; if (auto && !cust) return toast("بۆ تۆمارکردنی خۆکار کڕیار هەڵبژێرە", "bad");
-    m.$("#kq-ok").disabled = true; try { localStorage.setItem(LAST, sel); } catch {}
-    try { const p = await api("kx_pay_create", { provider: sel, amount, description: m.$("#kq-n").value.trim(), party_id: cust ? cust.id : "", auto_receipt: auto, ref: pre.ref || "" }); m.close(); payShow(p, { auto, cust }); }
-    catch (e) { m.$("#kq-ok").disabled = false; bad(e); }
-  };
-}
-export const fibRequest = (pre = {}) => payRequest({ provider: "fib", ...pre });
-
-/** QR screen with live status (polls the server; the server asks the provider) */
-export function payShow(p, opt = {}) {
-  let timer = null, closed = false;
-  const m = modal("💳 " + pv(p.provider).label, `<div class="kx-qr" id="kx-body"></div>`, { foot: `<button class="btn ghost" id="kx-open">🔗 کردنەوە</button><button class="btn ghost" id="kx-wa">📤 ناردن</button><button class="btn ghost" id="kx-cancel">✖ هەڵوەشاندنەوە</button><button class="btn primary" id="kx-close">داخستن</button>` });
-  const stop = () => { closed = true; clearTimeout(timer); };
-  const link = () => p.app_link || p.pay_url || "";
-  const qr = () => /^data:image\//.test(p.qr_img || "") ? `<img src="${esc(p.qr_img)}" alt="QR">` : p.qr_text ? `<div class="kx-svg">${qrSvg(p.qr_text)}</div>` : p.pay_url ? `<div class="kx-svg">${qrSvg(p.pay_url)}</div>` : /^https:\/\//.test(p.qr_img || "") ? `<img src="${esc(p.qr_img)}" alt="QR" referrerpolicy="no-referrer">` : "";
-  const hint = { fib: "کڕیار ئەپی FIB دەکاتەوە ← سکانی QR یان نووسینی کۆدەکە.", fastpay: "کڕیار ئەپی FastPay دەکاتەوە ← سکانی QR.", zaincash: "کڕیار بە کامێرای مۆبایل QR سکان دەکات ← پەڕەی زەین کاش ← ژمارە و PIN.", qicard: "کڕیار بە کامێرای مۆبایل QR سکان دەکات ← زانیاری کارت." }[p.provider] || "";
-  const draw = () => {
-    const left = p.valid_until ? Math.max(0, Math.round((new Date(p.valid_until) - Date.now()) / 1000)) : 0;
-    m.$("#kx-body").innerHTML = (p.status === "PAID" ? `${badge(p.provider)}<div class="kx-done">✅</div><div class="kx-amt">${money(p.amount)}</div>${chip(p.status)}<p>${p.paid_by ? "پارەدەر: <b>" + esc(p.paid_by) + "</b>" : ""}</p>${p.doc_number ? `<p class="muted">تۆمارکرا: <b>${esc(p.doc_number)}</b></p>` : opt.auto ? `<p class="muted">… تۆمارکردن</p>` : `<p class="muted">ئێستا لە POS فرۆشتنەکە تەواو بکە و سندوقی ${esc(pv(p.provider).label)} هەڵبژێرە.</p>`}`
-      : p.status === "UNPAID" ? `${badge(p.provider)}${qr()}<div class="kx-amt">${money(p.amount)}</div>${p.code && p.provider === "fib" ? `<div class="kx-code" title="کۆد">${esc(p.code)}</div>` : ""}${chip(p.status)}
-         <p class="muted sm">${hint} ${left && left < 86400 ? `بەسەردەچێت لە <b>${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}</b>` : ""}</p>${p.party_name ? `<p>👤 ${esc(p.party_name)}</p>` : ""}`
-      : `${badge(p.provider)}<div class="kx-done">${p.status === "REFUNDED" ? "↩" : "✖"}</div><div class="kx-amt">${money(p.amount)}</div>${chip(p.status)}<p class="muted">${esc(p.declining_reason || "")}</p>`);
-    m.$("#kx-cancel").hidden = p.status !== "UNPAID"; m.$("#kx-wa").hidden = m.$("#kx-open").hidden = p.status !== "UNPAID" || !link();
-  };
-  const record = async () => {
-    if (!opt.auto || !opt.cust || p.doc_id || p.status !== "PAID") return;
-    try {
-      const box = p.cashbox_id || ((S.boot.cashboxes || []).find(b => new RegExp(pv(p.provider).label, "i").test(b.name)) || {}).id;
-      if (!box) return toast("سندوقی " + pv(p.provider).label + " دیاری نەکراوە — پارەکە بە دەستی تۆمار بکە", "warn", 7000);
-      const d = await api("post", { doc: { type: "payment_in", client_uuid: (p.provider === "fib" ? "fib-" : "pay-") + p.id, party_id: opt.cust.id, cashbox_id: box, amount: p.amount, note: pv(p.provider).label + " " + (p.code || p.id) + (p.paid_by ? " · " + p.paid_by : "") } });
-      p = await api("kx_pay_link_doc", { id: p.id, doc_id: d.id, doc_number: d.number }); draw(); toast("✓ " + d.number + " تۆمارکرا", "good");
-    } catch (e) { bad(e); }
-  };
-  const poll = async () => {
-    if (closed) return;
-    try { p = await api("kx_pay_status", { id: p.id, quiet: 1 }); draw(); if (p.status === "PAID") { try { navigator.vibrate && navigator.vibrate(200); } catch {} return record(); } if (p.status !== "UNPAID") return; } catch {}
-    timer = setTimeout(poll, 3000);
-  };
-  m.$("#kx-close").onclick = () => { stop(); m.close(); window.dispatchEvent(new Event("kx:pay")); };
-  m.$("#kx-cancel").onclick = async () => { if (!await confirmDlg("ئەم داواکارییە هەڵدەوەشێتەوە؟", "هەڵوەشاندنەوە")) return; try { p = await api("kx_pay_cancel", { id: p.id }); draw(); } catch (e) { bad(e); } };
-  m.$("#kx-open").onclick = () => window.open(link(), "_blank", "noopener");
-  m.$("#kx-wa").onclick = () => { const t = `${shopName()}\nداواکاری پارەدان (${pv(p.provider).label}): ${money(p.amount)}${p.provider === "fib" && p.code ? "\nکۆد: " + p.code : ""}\n${link()}`; if (navigator.share) navigator.share({ text: t }).catch(() => {}); else window.open("https://wa.me/?text=" + encodeURIComponent(t), "_blank"); };
-  const obs = new MutationObserver(() => { if (!document.body.contains(m.$("#kx-body"))) { stop(); obs.disconnect(); } }); obs.observe(document.body, { childList: true, subtree: true });
-  draw(); if (p.status === "UNPAID") timer = setTimeout(poll, 2500); else if (p.status === "PAID") record();
-}
-export const fibShow = payShow;
-
-const REFUNDABLE = { fib: 1, fastpay: 1, qicard: 1 };
-async function payPage(el) {
-  if (!any("pos.sell", "sales.create", "cash.manage", "cash.view")) { el.innerHTML = `<div class="card pad">دەسەڵاتت نییە</div>`; return; }
-  let flt = "";
-  el.innerHTML = `<div class="page-head"><h1>💳 پارەدانی ئەلیکترۆنی</h1><div class="row gap wrap">${can("admin.settings") ? `<button class="btn ghost" id="kp-set">⚙ دەروازەکان</button>` : ""}<button class="btn primary" id="kp-new">➕ داواکاری پارە (QR)</button></div></div>
+     <label class="fld"><span>کڕیار (ئارەزوومەندانە)</span><input id="kq-c" list="kq-cl" placeholder="ناو یان مۆبایل…" value="${d(t.party_name||"")}"><datalist id="kq-cl">${c.slice(0,800).map(a=>`<option value="${d(a.name)}${a.phone?" · "+d(a.phone):""}">`).join("")}</datalist></label>
+     <label class="fld"><span>تێبینی (لە ئەپی کڕیار دەردەکەوێت)</span><input id="kq-n" maxlength="50" value="${d(t.note||"")}"></label>
+     <label class="fld check"><input type="checkbox" id="kq-r" ${t.party_id?"checked":""}><span>کاتێک پارە درا، خۆکار وەک پارەی وەرگیراو لە کڕیار تۆمار بکە</span></label></div>`,{foot:'<button class="btn primary big" id="kq-ok">📲 دروستکردنی QR</button>'}),i=()=>(e.find(a=>a.provider===r)||{}).min||250,u=()=>{s.$$("[data-pv]").forEach(a=>a.classList.toggle("on",a.dataset.pv===r)),s.$("#kq-min").textContent="کەمترین بڕ: "+h(i())};s.$$("[data-pv]").forEach(a=>a.onclick=()=>{r=a.dataset.pv,u()}),u();const o=s.$("#kq-a"),p=()=>{const a=o.value.replace(/[^\d]/g,"");o.value=a?Number(a).toLocaleString("en-US"):""};s.$$("[data-k]").forEach(a=>a.onclick=()=>{let l=o.value.replace(/[^\d]/g,"");l=a.dataset.k==="⌫"?l.slice(0,-1):l+a.dataset.k,o.value=l,p()}),o.oninput=p,p(),setTimeout(()=>o.focus(),60),s.$("#kq-ok").onclick=async()=>{const a=Number(o.value.replace(/[^\d]/g,""));if(!(a>=i()))return y(U.amount_invalid+" ("+h(i())+")","bad");const l=s.$("#kq-c").value.trim(),n=t.party_id?{id:t.party_id,name:t.party_name}:c.find(b=>l&&(l===b.name||l.startsWith(b.name+" · "))),k=s.$("#kq-r").checked;if(k&&!n)return y("بۆ تۆمارکردنی خۆکار کڕیار هەڵبژێرە","bad");s.$("#kq-ok").disabled=!0;try{localStorage.setItem(W,r)}catch{}try{const b=await f("kx_pay_create",{provider:r,amount:a,description:s.$("#kq-n").value.trim(),party_id:n?n.id:"",auto_receipt:k,ref:t.ref||""});s.close(),N(b,{auto:k,cust:n})}catch(b){s.$("#kq-ok").disabled=!1,_(b)}}}const dt=(t={})=>S({provider:"fib",...t});function N(t,e={}){let r=null,c=!1;const s=L("💳 "+v(t.provider).label,'<div class="kx-qr" id="kx-body"></div>',{foot:'<button class="btn ghost" id="kx-open">🔗 کردنەوە</button><button class="btn ghost" id="kx-wa">📤 ناردن</button><button class="btn ghost" id="kx-cancel">✖ هەڵوەشاندنەوە</button><button class="btn primary" id="kx-close">داخستن</button>'}),i=()=>{c=!0,clearTimeout(r)},u=()=>t.app_link||t.pay_url||"",o=()=>/^data:image\//.test(t.qr_img||"")?`<img src="${d(t.qr_img)}" alt="QR">`:t.qr_text?`<div class="kx-svg">${X(t.qr_text)}</div>`:t.pay_url?`<div class="kx-svg">${X(t.pay_url)}</div>`:/^https:\/\//.test(t.qr_img||"")?`<img src="${d(t.qr_img)}" alt="QR" referrerpolicy="no-referrer">`:"",p={fib:"کڕیار ئەپی FIB دەکاتەوە ← سکانی QR یان نووسینی کۆدەکە.",fastpay:"کڕیار ئەپی FastPay دەکاتەوە ← سکانی QR.",zaincash:"کڕیار بە کامێرای مۆبایل QR سکان دەکات ← پەڕەی زەین کاش ← ژمارە و PIN.",qicard:"کڕیار بە کامێرای مۆبایل QR سکان دەکات ← زانیاری کارت."}[t.provider]||"",a=()=>{const b=t.valid_until?Math.max(0,Math.round((new Date(t.valid_until)-Date.now())/1e3)):0;s.$("#kx-body").innerHTML=t.status==="PAID"?`${I(t.provider)}<div class="kx-done">✅</div><div class="kx-amt">${h(t.amount)}</div>${A(t.status)}<p>${t.paid_by?"پارەدەر: <b>"+d(t.paid_by)+"</b>":""}</p>${t.doc_number?`<p class="muted">تۆمارکرا: <b>${d(t.doc_number)}</b></p>`:e.auto?'<p class="muted">… تۆمارکردن</p>':`<p class="muted">ئێستا لە POS فرۆشتنەکە تەواو بکە و سندوقی ${d(v(t.provider).label)} هەڵبژێرە.</p>`}`:t.status==="UNPAID"?`${I(t.provider)}${o()}<div class="kx-amt">${h(t.amount)}</div>${t.code&&t.provider==="fib"?`<div class="kx-code" title="کۆد">${d(t.code)}</div>`:""}${A(t.status)}
+         <p class="muted sm">${p} ${b&&b<86400?`بەسەردەچێت لە <b>${Math.floor(b/60)}:${String(b%60).padStart(2,"0")}</b>`:""}</p>${t.party_name?`<p>👤 ${d(t.party_name)}</p>`:""}`:`${I(t.provider)}<div class="kx-done">${t.status==="REFUNDED"?"↩":"✖"}</div><div class="kx-amt">${h(t.amount)}</div>${A(t.status)}<p class="muted">${d(t.declining_reason||"")}</p>`,s.$("#kx-cancel").hidden=t.status!=="UNPAID",s.$("#kx-wa").hidden=s.$("#kx-open").hidden=t.status!=="UNPAID"||!u()},l=async()=>{if(!(!e.auto||!e.cust||t.doc_id||t.status!=="PAID"))try{const b=t.cashbox_id||((D.boot.cashboxes||[]).find(w=>new RegExp(v(t.provider).label,"i").test(w.name))||{}).id;if(!b)return y("سندوقی "+v(t.provider).label+" دیاری نەکراوە — پارەکە بە دەستی تۆمار بکە","warn",7e3);const g=await f("post",{doc:{type:"payment_in",client_uuid:(t.provider==="fib"?"fib-":"pay-")+t.id,party_id:e.cust.id,cashbox_id:b,amount:t.amount,note:v(t.provider).label+" "+(t.code||t.id)+(t.paid_by?" · "+t.paid_by:"")}});t=await f("kx_pay_link_doc",{id:t.id,doc_id:g.id,doc_number:g.number}),a(),y("✓ "+g.number+" تۆمارکرا","good")}catch(b){_(b)}},n=async()=>{if(!c){try{if(t=await f("kx_pay_status",{id:t.id,quiet:1}),a(),t.status==="PAID"){try{navigator.vibrate&&navigator.vibrate(200)}catch{}return l()}if(t.status!=="UNPAID")return}catch{}r=setTimeout(n,3e3)}};s.$("#kx-close").onclick=()=>{i(),s.close(),window.dispatchEvent(new Event("kx:pay"))},s.$("#kx-cancel").onclick=async()=>{if(await Q("ئەم داواکارییە هەڵدەوەشێتەوە؟","هەڵوەشاندنەوە"))try{t=await f("kx_pay_cancel",{id:t.id}),a()}catch(b){_(b)}},s.$("#kx-open").onclick=()=>window.open(u(),"_blank","noopener"),s.$("#kx-wa").onclick=()=>{const b=`${F()}
+داواکاری پارەدان (${v(t.provider).label}): ${h(t.amount)}${t.provider==="fib"&&t.code?`
+کۆد: `+t.code:""}
+${u()}`;navigator.share?navigator.share({text:b}).catch(()=>{}):window.open("https://wa.me/?text="+encodeURIComponent(b),"_blank")};const k=new MutationObserver(()=>{document.body.contains(s.$("#kx-body"))||(i(),k.disconnect())});k.observe(document.body,{childList:!0,subtree:!0}),a(),t.status==="UNPAID"?r=setTimeout(n,2500):t.status==="PAID"&&l()}const ct=N,lt={fib:1,fastpay:1,qicard:1};async function H(t){if(!P("pos.sell","sales.create","cash.manage","cash.view")){t.innerHTML='<div class="card pad">دەسەڵاتت نییە</div>';return}let e="";t.innerHTML=`<div class="page-head"><h1>💳 پارەدانی ئەلیکترۆنی</h1><div class="row gap wrap">${$("admin.settings")?'<button class="btn ghost" id="kp-set">⚙ دەروازەکان</button>':""}<button class="btn primary" id="kp-new">➕ داواکاری پارە (QR)</button></div></div>
    <p class="muted">FIB · FastPay · ZainCash · QiCard — کڕیار بە مۆبایل QR سکان دەکات و سیستەم خۆکار دەزانێت کە پارەکە درا. هیچ ئامێرێکی تایبەت پێویست نییە.</p>
-   <div id="kp-on"></div><div id="kp-kpi" class="kx-grid"></div><div class="card pad" style="margin-top:1rem"><div class="row between wrap"><h3>دوایین داواکارییەکان</h3><button class="btn ghost sm" id="kp-r">⟳</button></div><div class="kx-tabs" id="kp-t"></div><div id="kp-l"><div class="loading">…</div></div></div>`;
-  if ($("#kp-set", el)) $("#kp-set", el).onclick = () => gatewayDialog(() => payPage(el));
-  $("#kp-new", el).onclick = () => payRequest();
-  const prov = await enabled(true);
-  $("#kp-on", el).innerHTML = prov.length ? `<div class="kx-pick">${prov.map(x => badge(x.provider)).join(" ")}</div>` : `<div class="card pad" style="margin-bottom:1rem">⚠ هیچ دەروازەیەک چالاک نییە. ${can("admin.settings") ? `<a href="#/admin/settings?tab=pay">ڕێکخستن ← دەروازەی پارەدان</a>` : "بەڕێوەبەر ڕێکی بخات."}</div>`;
-  const load = async () => {
-    let rows = [];
-    try { rows = await api("kx_pay_list", { limit: 200 }); if (!Array.isArray(rows)) rows = rows.rows || []; } catch (e) { $("#kp-l", el).innerHTML = `<p class="muted">${esc(why(e))}</p>`; return; }
-    const day = new Date().toISOString().slice(0, 10), td = rows.filter(r => String(r.created_at).slice(0, 10) === day);
-    const paidT = td.filter(r => r.status === "PAID"), by = {}; paidT.forEach(r => by[r.provider] = (by[r.provider] || 0) + r.amount);
-    $("#kp-kpi", el).innerHTML = `<div class="kx-kpi"><span>وەرگیراو ئەمڕۆ</span><b>${money(paidT.reduce((t, r) => t + r.amount, 0))}</b></div><div class="kx-kpi"><span>داواکاری ئەمڕۆ</span><b>${num(td.length)}</b></div><div class="kx-kpi"><span>چاوەڕێ</span><b>${num(rows.filter(r => r.status === "UNPAID").length)}</b></div>` +
-      Object.entries(by).map(([k, v]) => `<div class="kx-kpi"><span>${esc(pv(k).label)} ئەمڕۆ</span><b>${money(v)}</b></div>`).join("");
-    const used = [...new Set(rows.map(r => r.provider))];
-    $("#kp-t", el).innerHTML = used.length > 1 ? [["", "هەموو"], ...used.map(k => [k, pv(k).label])].map(([k, l]) => `<button data-t="${k}" class="${k === flt ? "on" : ""}">${esc(l)}</button>`).join("") : "";
-    $$("[data-t]", el).forEach(b => b.onclick = () => { flt = b.dataset.t; load(); });
-    const vis = rows.filter(r => !flt || r.provider === flt);
-    $("#kp-l", el).innerHTML = vis.length ? `<div class="tscroll"><table class="dt"><thead><tr><th>کات</th><th>دەروازە</th><th>کڕیار / تێبینی</th><th class="num">بڕ</th><th>دۆخ</th><th>تۆمار</th><th></th></tr></thead><tbody>${vis.map(r => `<tr><td>${esc(String(r.created_at).slice(5, 16))}<br><small class="muted">${esc(r.by)}</small></td><td>${badge(r.provider)}${r.provider === "fib" && r.code ? `<br><small dir="ltr">${esc(r.code)}</small>` : ""}</td><td>${esc(r.party_name || "")}<br><small class="muted">${esc(r.description || "")}${r.paid_by ? " · " + esc(r.paid_by) : ""}</small></td><td class="num"><b>${money(r.amount)}</b></td><td>${chip(r.refunded ? "REFUNDED" : r.status)}</td><td>${r.doc_id ? `<a href="#/doc/${esc(r.doc_id)}">${esc(r.doc_number)}</a>` : ""}</td>
-      <td>${r.status === "UNPAID" ? `<button class="btn ghost sm" data-o="${esc(r.id)}">QR</button>` : ""}${r.status === "PAID" && !r.refunded && REFUNDABLE[r.provider] && can("sales.void") ? `<button class="btn ghost sm" data-f="${esc(r.id)}" title="گەڕاندنەوە">↩</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted center">هێشتا هیچ داواکارییەک نییە</p>`;
-    $$("[data-o]", el).forEach(b => b.onclick = async () => { try { payShow(await api("kx_pay_status", { id: b.dataset.o })); } catch (e) { bad(e); } });
-    $$("[data-f]", el).forEach(b => b.onclick = async () => { const r = rows.find(x => x.id === b.dataset.f); if (!await confirmDlg(`${money(r.amount)} لە ڕێگەی ${pv(r.provider).label} دەگەڕێندرێتەوە بۆ کڕیار. دڵنیایت؟`, "گەڕاندنەوە")) return; try { await api("kx_pay_refund", { id: r.id }); toast("✓ داوای گەڕاندنەوە نێردرا — پسوڵەی گەڕاوە بە دەستی تۆمار بکە", "good", 7000); load(); } catch (e) { bad(e); } });
-  };
-  $("#kp-r", el).onclick = load; window.addEventListener("kx:pay", load, { once: true }); load();
-}
-
-/* floating QR button on the POS / sell screens (only when a gateway is enabled) */
-const FAB_ROUTES = /^#\/(pos|gsell|gex|sell|qsale)(\/|\?|$)/;
-async function fab() {
-  const old = $(".kx-fab");
-  if (!FAB_ROUTES.test(location.hash) || !S.boot || !any("pos.sell", "sales.create")) { if (old) old.remove(); return; }
-  const prov = await enabled(); if (!prov.length) { if (old) old.remove(); return; }
-  const lbl = prov.length === 1 ? pv(prov[0].provider).logo + " " + pv(prov[0].provider).label + " QR" : "💳 QR پارەدان";
-  if (old) { old.innerHTML = lbl; return; }
-  const b = document.createElement("button"); b.className = "kx-fab"; b.type = "button"; b.innerHTML = lbl; b.title = "داواکردنی پارە بە QR";
-  b.onclick = () => payRequest(); document.body.appendChild(b);
-}
-window.addEventListener("hashchange", () => setTimeout(fab, 300));
-setTimeout(fab, 2500);
-
-/* ================================================================ Debt reminders + statement links ================================================================ */
-const TPL_KEY = "kx_remind_tpl", SENT_KEY = "kx_remind_sent";
-const DEF_TPL = "سڵاو بەڕێز {name} 🌷\nبڕی ماوەی حسابەکەت لای {shop}: {amount}\nکەشفی حسابەکەت لێرە ببینە: {link}\nسوپاس بۆ متمانەتان.";
-const tpl = () => { try { return localStorage.getItem(TPL_KEY) || DEF_TPL; } catch { return DEF_TPL; } };
-const sent = () => { try { const o = JSON.parse(localStorage.getItem(SENT_KEY) || "{}"), d = new Date().toISOString().slice(0, 10); return o.d === d ? o : { d, ids: [] }; } catch { return { d: "", ids: [] }; } };
-const markSent = id => { const o = sent(); if (!o.ids.includes(id)) o.ids.push(id); try { localStorage.setItem(SENT_KEY, JSON.stringify(o)); } catch {} };
-
-export async function statementLink(party_id, days = 30) { return (await api("kx_stmt_link", { party_id, days })).url; }
-export async function remindOne(p) {
-  try {
-    const link = await statementLink(p.party_id || p.id);
-    const msg = tpl().replaceAll("{name}", p.name || "").replaceAll("{shop}", shopName()).replaceAll("{amount}", money(p.total ?? p.balance ?? 0)).replaceAll("{link}", link).replaceAll("{days}", String(p.oldest_days ?? ""));
-    window.open(`https://wa.me/${waPhone(p.phone || "")}?text=${encodeURIComponent(msg)}`, "_blank"); markSent(p.party_id || p.id); return true;
-  } catch (e) { bad(e); return false; }
-}
-
-async function debtPage(el) {
-  if (!any("customers.view", "reports.view")) { el.innerHTML = `<div class="card pad">دەسەڵاتت نییە</div>`; return; }
-  el.innerHTML = `<div class="page-head"><h1>🔔 بیرخستنەوەی قەرز</h1><div class="row gap wrap"><button class="btn ghost" id="kd-tpl">✎ نامەکە</button><button class="btn primary" id="kd-next">📲 ناردنی دواتر</button></div></div>
+   <div id="kp-on"></div><div id="kp-kpi" class="kx-grid"></div><div class="card pad" style="margin-top:1rem"><div class="row between wrap"><h3>دوایین داواکارییەکان</h3><button class="btn ghost sm" id="kp-r">⟳</button></div><div class="kx-tabs" id="kp-t"></div><div id="kp-l"><div class="loading">…</div></div></div>`,m("#kp-set",t)&&(m("#kp-set",t).onclick=()=>z(()=>H(t))),m("#kp-new",t).onclick=()=>S();const r=await T(!0);m("#kp-on",t).innerHTML=r.length?`<div class="kx-pick">${r.map(s=>I(s.provider)).join(" ")}</div>`:`<div class="card pad" style="margin-bottom:1rem">⚠ هیچ دەروازەیەک چالاک نییە. ${$("admin.settings")?'<a href="#/admin/settings?tab=pay">ڕێکخستن ← دەروازەی پارەدان</a>':"بەڕێوەبەر ڕێکی بخات."}</div>`;const c=async()=>{let s=[];try{s=await f("kx_pay_list",{limit:200}),Array.isArray(s)||(s=s.rows||[])}catch(n){m("#kp-l",t).innerHTML=`<p class="muted">${d(R(n))}</p>`;return}const i=new Date().toISOString().slice(0,10),u=s.filter(n=>String(n.created_at).slice(0,10)===i),o=u.filter(n=>n.status==="PAID"),p={};o.forEach(n=>p[n.provider]=(p[n.provider]||0)+n.amount),m("#kp-kpi",t).innerHTML=`<div class="kx-kpi"><span>وەرگیراو ئەمڕۆ</span><b>${h(o.reduce((n,k)=>n+k.amount,0))}</b></div><div class="kx-kpi"><span>داواکاری ئەمڕۆ</span><b>${q(u.length)}</b></div><div class="kx-kpi"><span>چاوەڕێ</span><b>${q(s.filter(n=>n.status==="UNPAID").length)}</b></div>`+Object.entries(p).map(([n,k])=>`<div class="kx-kpi"><span>${d(v(n).label)} ئەمڕۆ</span><b>${h(k)}</b></div>`).join("");const a=[...new Set(s.map(n=>n.provider))];m("#kp-t",t).innerHTML=a.length>1?[["","هەموو"],...a.map(n=>[n,v(n).label])].map(([n,k])=>`<button data-t="${n}" class="${n===e?"on":""}">${d(k)}</button>`).join(""):"",x("[data-t]",t).forEach(n=>n.onclick=()=>{e=n.dataset.t,c()});const l=s.filter(n=>!e||n.provider===e);m("#kp-l",t).innerHTML=l.length?`<div class="tscroll"><table class="dt"><thead><tr><th>کات</th><th>دەروازە</th><th>کڕیار / تێبینی</th><th class="num">بڕ</th><th>دۆخ</th><th>تۆمار</th><th></th></tr></thead><tbody>${l.map(n=>`<tr><td>${d(String(n.created_at).slice(5,16))}<br><small class="muted">${d(n.by)}</small></td><td>${I(n.provider)}${n.provider==="fib"&&n.code?`<br><small dir="ltr">${d(n.code)}</small>`:""}</td><td>${d(n.party_name||"")}<br><small class="muted">${d(n.description||"")}${n.paid_by?" · "+d(n.paid_by):""}</small></td><td class="num"><b>${h(n.amount)}</b></td><td>${A(n.refunded?"REFUNDED":n.status)}</td><td>${n.doc_id?`<a href="#/doc/${d(n.doc_id)}">${d(n.doc_number)}</a>`:""}</td>
+      <td>${n.status==="UNPAID"?`<button class="btn ghost sm" data-o="${d(n.id)}">QR</button>`:""}${n.status==="PAID"&&!n.refunded&&lt[n.provider]&&$("sales.void")?`<button class="btn ghost sm" data-f="${d(n.id)}" title="گەڕاندنەوە">↩</button>`:""}</td></tr>`).join("")}</tbody></table></div>`:'<p class="muted center">هێشتا هیچ داواکارییەک نییە</p>',x("[data-o]",t).forEach(n=>n.onclick=async()=>{try{N(await f("kx_pay_status",{id:n.dataset.o}))}catch(k){_(k)}}),x("[data-f]",t).forEach(n=>n.onclick=async()=>{const k=s.find(b=>b.id===n.dataset.f);if(await Q(`${h(k.amount)} لە ڕێگەی ${v(k.provider).label} دەگەڕێندرێتەوە بۆ کڕیار. دڵنیایت؟`,"گەڕاندنەوە"))try{await f("kx_pay_refund",{id:k.id}),y("✓ داوای گەڕاندنەوە نێردرا — پسوڵەی گەڕاوە بە دەستی تۆمار بکە","good",7e3),c()}catch(b){_(b)}})};m("#kp-r",t).onclick=c,window.addEventListener("kx:pay",c,{once:!0}),c()}const pt=/^#\/(pos|gsell|gex|sell|qsale)(\/|\?|$)/;async function j(){const t=m(".kx-fab");if(!pt.test(location.hash)||!D.boot||!P("pos.sell","sales.create")){t&&t.remove();return}const e=await T();if(!e.length){t&&t.remove();return}const r=e.length===1?v(e[0].provider).logo+" "+v(e[0].provider).label+" QR":"💳 QR پارەدان";if(t){t.innerHTML=r;return}const c=document.createElement("button");c.className="kx-fab",c.type="button",c.innerHTML=r,c.title="داواکردنی پارە بە QR",c.onclick=()=>S(),document.body.appendChild(c)}window.addEventListener("hashchange",()=>setTimeout(j,300)),setTimeout(j,2500);const Y="kx_remind_tpl",Z="kx_remind_sent",O=`سڵاو بەڕێز {name} 🌷
+بڕی ماوەی حسابەکەت لای {shop}: {amount}
+کەشفی حسابەکەت لێرە ببینە: {link}
+سوپاس بۆ متمانەتان.`,G=()=>{try{return localStorage.getItem(Y)||O}catch{return O}},M=()=>{try{const t=JSON.parse(localStorage.getItem(Z)||"{}"),e=new Date().toISOString().slice(0,10);return t.d===e?t:{d:e,ids:[]}}catch{return{d:"",ids:[]}}},ut=t=>{const e=M();e.ids.includes(t)||e.ids.push(t);try{localStorage.setItem(Z,JSON.stringify(e))}catch{}};async function B(t,e=30){return(await f("kx_stmt_link",{party_id:t,days:e})).url}async function K(t){try{const e=await B(t.party_id||t.id),r=G().replaceAll("{name}",t.name||"").replaceAll("{shop}",F()).replaceAll("{amount}",h(t.total??t.balance??0)).replaceAll("{link}",e).replaceAll("{days}",String(t.oldest_days??""));return window.open(`https://wa.me/${nt(t.phone||"")}?text=${encodeURIComponent(r)}`,"_blank"),ut(t.party_id||t.id),!0}catch(e){return _(e),!1}}async function bt(t){if(!P("customers.view","reports.view")){t.innerHTML='<div class="card pad">دەسەڵاتت نییە</div>';return}t.innerHTML=`<div class="page-head"><h1>🔔 بیرخستنەوەی قەرز</h1><div class="row gap wrap"><button class="btn ghost" id="kd-tpl">✎ نامەکە</button><button class="btn primary" id="kd-next">📲 ناردنی دواتر</button></div></div>
    <p class="muted">هەر کڕیارێک لینکێکی تایبەتی کەشف حساب وەردەگرێت (٣٠ ڕۆژ کار دەکات، تەنها بینین). بە یەک دەست لێدان نامەی واتسئاپ ئامادە دەبێت.</p>
    <div id="kd-kpi" class="kx-grid"></div>
-   <div class="card pad" style="margin-top:1rem"><div class="row gap wrap"><input class="search" id="kd-q" placeholder="🔍 ناو یان مۆبایل…"><select id="kd-f"><option value="0">هەموو قەرزدارەکان</option><option value="30">زیاتر لە ٣٠ ڕۆژ</option><option value="60">زیاتر لە ٦٠ ڕۆژ</option><option value="90">زیاتر لە ٩٠ ڕۆژ</option><option value="lim">سەرووی سنووری قەرز</option></select><label class="check"><input type="checkbox" id="kd-h"> شاردنەوەی نێردراوەکانی ئەمڕۆ</label></div><div id="kd-l"><div class="loading">…</div></div></div>`;
-  let rows = [];
-  const arr = x => Array.isArray(x) ? x : (x && (x.rows || x.items)) || [];
-  try { rows = arr(await api("report", { name: "aging", kind: "customer" })); }
-  catch (e) {
-    try { rows = arr(await api("report", { name: "parties", kind: "customer" })).filter(x => (+x.balance || 0) > 0.5).map(x => ({ party_id: x.id, name: x.name, phone: x.phone, total: +x.balance, oldest_days: 0, buckets: {} })); }
-    catch (e2) { $("#kd-l", el).innerHTML = `<p class="muted">${esc(why(e))}</p>`; return; }
-  }
-  rows.sort((a, b) => b.total - a.total);
-  const tot = rows.reduce((t, r) => t + r.total, 0), late = rows.filter(r => r.oldest_days > 30);
-  $("#kd-kpi", el).innerHTML = `<div class="kx-kpi"><span>کۆی قەرزی لای خەڵک</span><b>${money(tot)}</b></div><div class="kx-kpi"><span>قەرزدار</span><b>${num(rows.length)}</b></div><div class="kx-kpi"><span>زیاتر لە ٣٠ ڕۆژ</span><b class="bad-t">${num(late.length)} · ${money(late.reduce((t, r) => t + r.total, 0))}</b></div>`;
-  const filt = () => { const q = $("#kd-q", el).value.trim().toLowerCase(), f = $("#kd-f", el).value, h = $("#kd-h", el).checked, s = sent().ids;
-    return rows.filter(r => (!q || (r.name + " " + (r.phone || "")).toLowerCase().includes(q)) && (f === "0" || (f === "lim" ? r.credit_limit > 0 && r.total > r.credit_limit : r.oldest_days > +f)) && (!h || !s.includes(r.party_id))); };
-  const draw = () => { const L = filt(), s = sent().ids;
-    $("#kd-l", el).innerHTML = L.length ? `<div class="tscroll"><table class="dt"><thead><tr><th>کڕیار</th><th class="num">قەرز</th><th class="num">کۆنترین (ڕۆژ)</th><th class="num">+٩٠</th><th></th></tr></thead><tbody>${L.map(r => `<tr class="${s.includes(r.party_id) ? "kx-row-sent" : ""}"><td><b>${esc(r.name)}</b><br><small class="muted" dir="ltr">${esc(r.phone || "—")}</small></td><td class="num"><b>${money(r.total)}</b>${r.credit_limit > 0 && r.total > r.credit_limit ? `<br><small class="bad-t">سنوور ${money(r.credit_limit)}</small>` : ""}</td><td class="num">${num(r.oldest_days || 0)}</td><td class="num">${(r.buckets || {})["90p"] ? money(r.buckets["90p"]) : ""}</td>
-      <td class="row gap"><button class="btn primary sm" data-w="${esc(r.party_id)}" ${r.phone ? "" : "disabled title='مۆبایل نییە'"}>📲</button><button class="btn ghost sm" data-c="${esc(r.party_id)}" title="کۆپی لینک">🔗</button>${any("pos.sell", "cash.manage") ? `<button class="btn ghost sm" data-p="${esc(r.party_id)}" title="داواکردنی پارە (QR)">💳</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted center">هیچ قەرزدارێک نییە 🎉</p>`;
-    $$("[data-w]", el).forEach(b => b.onclick = async () => { if (await remindOne(rows.find(r => r.party_id === b.dataset.w))) draw(); });
-    $$("[data-c]", el).forEach(b => b.onclick = async () => { try { const u = await statementLink(b.dataset.c); await navigator.clipboard.writeText(u).catch(() => {}); toast("✓ لینک کۆپی کرا", "good"); } catch (e) { bad(e); } });
-    $$("[data-p]", el).forEach(b => b.onclick = () => { const r = rows.find(x => x.party_id === b.dataset.p); payRequest({ amount: r.total, party_id: r.party_id, party_name: r.name, note: "قەرز · " + shopName() }); });
-  };
-  ["#kd-q", "#kd-f", "#kd-h"].forEach(id => $(id, el).addEventListener("input", draw));
-  $("#kd-next", el).onclick = async () => { const s = sent().ids, n = filt().find(r => r.phone && !s.includes(r.party_id)); if (!n) return toast("هەموویان نێردران ✓", "good"); if (await remindOne(n)) draw(); };
-  $("#kd-tpl", el).onclick = () => { const m = modal("✎ نامەی بیرخستنەوە", `<textarea id="kt-t" rows="7" style="width:100%">${esc(tpl())}</textarea><p class="muted sm">{name} ناو · {amount} بڕی قەرز · {shop} ناوی دوکان · {link} لینکی کەشف · {days} ڕۆژی دواکەوتن</p>`, { foot: `<button class="btn ghost" id="kt-d">بنەڕەت</button><button class="btn primary" id="kt-ok">پاشەکەوت</button>` });
-    m.$("#kt-ok").onclick = () => { try { localStorage.setItem(TPL_KEY, m.$("#kt-t").value); } catch {} m.close(); toast("✓", "good"); };
-    m.$("#kt-d").onclick = () => { m.$("#kt-t").value = DEF_TPL; }; };
-  draw();
-}
-
-/* ================================================================ registration (works with AIO, Shova and Gold) ================================================================ */
-const KX_ROUTES = { kxpay: payPage, kxfib: payPage, kxdebt: debtPage };
-const KX_NAV = [{ k: "💳 پارەدانی ئەلیکترۆنی", i: "scan-barcode", to: "kxpay", p: ["pos.sell", "sales.create", "cash.manage", "cash.view"] },
-  { k: "🔔 بیرخستنەوەی قەرز", i: "bell", to: "kxdebt", p: ["customers.view", "reports.view"] }];
-function kxNav(items) {
-  if (!Array.isArray(items)) return items;
-  const out = items.filter(it => !KX_NAV.some(k => k.to === it.to) && it.to !== "kxfib");
-  const at = out.findIndex(i => i.to === "pos" || i.to === "gsell" || i.to === "qarz");
-  out.splice(at >= 0 ? at + 1 : out.length, 0, ...KX_NAV);
-  return out;
-}
-// editions (Shova, Gold) assign window.shovaRoutes / window.shovaNav themselves; these accessors keep Kaya Plus merged in whatever the load order
-(() => {
-  let routes = window.shovaRoutes || {}, nav = window.shovaNav || null;
-  try {
-    Object.defineProperty(window, "shovaRoutes", { configurable: true, get: () => ({ ...KX_ROUTES, ...routes }), set: v => { routes = v || {}; } });
-    Object.defineProperty(window, "shovaNav", { configurable: true, get: () => items => kxNav(nav ? nav(items) : items), set: v => { nav = v; } });
-  } catch (e) { console.warn("kx", e); }
-})();
-window.kayaPlus = { version: "1.1.0", payRequest, payShow, fibRequest, fibShow, gatewayDialog, remindOne, statementLink };
+   <div class="card pad" style="margin-top:1rem"><div class="row gap wrap"><input class="search" id="kd-q" placeholder="🔍 ناو یان مۆبایل…"><select id="kd-f"><option value="0">هەموو قەرزدارەکان</option><option value="30">زیاتر لە ٣٠ ڕۆژ</option><option value="60">زیاتر لە ٦٠ ڕۆژ</option><option value="90">زیاتر لە ٩٠ ڕۆژ</option><option value="lim">سەرووی سنووری قەرز</option></select><label class="check"><input type="checkbox" id="kd-h"> شاردنەوەی نێردراوەکانی ئەمڕۆ</label></div><div id="kd-l"><div class="loading">…</div></div></div>`;let e=[];const r=o=>Array.isArray(o)?o:o&&(o.rows||o.items)||[];try{e=r(await f("report",{name:"aging",kind:"customer"}))}catch(o){try{e=r(await f("report",{name:"parties",kind:"customer"})).filter(p=>(+p.balance||0)>.5).map(p=>({party_id:p.id,name:p.name,phone:p.phone,total:+p.balance,oldest_days:0,buckets:{}}))}catch{m("#kd-l",t).innerHTML=`<p class="muted">${d(R(o))}</p>`;return}}e.sort((o,p)=>p.total-o.total);const c=e.reduce((o,p)=>o+p.total,0),s=e.filter(o=>o.oldest_days>30);m("#kd-kpi",t).innerHTML=`<div class="kx-kpi"><span>کۆی قەرزی لای خەڵک</span><b>${h(c)}</b></div><div class="kx-kpi"><span>قەرزدار</span><b>${q(e.length)}</b></div><div class="kx-kpi"><span>زیاتر لە ٣٠ ڕۆژ</span><b class="bad-t">${q(s.length)} · ${h(s.reduce((o,p)=>o+p.total,0))}</b></div>`;const i=()=>{const o=m("#kd-q",t).value.trim().toLowerCase(),p=m("#kd-f",t).value,a=m("#kd-h",t).checked,l=M().ids;return e.filter(n=>(!o||(n.name+" "+(n.phone||"")).toLowerCase().includes(o))&&(p==="0"||(p==="lim"?n.credit_limit>0&&n.total>n.credit_limit:n.oldest_days>+p))&&(!a||!l.includes(n.party_id)))},u=()=>{const o=i(),p=M().ids;m("#kd-l",t).innerHTML=o.length?`<div class="tscroll"><table class="dt"><thead><tr><th>کڕیار</th><th class="num">قەرز</th><th class="num">کۆنترین (ڕۆژ)</th><th class="num">+٩٠</th><th></th></tr></thead><tbody>${o.map(a=>`<tr class="${p.includes(a.party_id)?"kx-row-sent":""}"><td><b>${d(a.name)}</b><br><small class="muted" dir="ltr">${d(a.phone||"—")}</small></td><td class="num"><b>${h(a.total)}</b>${a.credit_limit>0&&a.total>a.credit_limit?`<br><small class="bad-t">سنوور ${h(a.credit_limit)}</small>`:""}</td><td class="num">${q(a.oldest_days||0)}</td><td class="num">${(a.buckets||{})["90p"]?h(a.buckets["90p"]):""}</td>
+      <td class="row gap"><button class="btn primary sm" data-w="${d(a.party_id)}" ${a.phone?"":"disabled title='مۆبایل نییە'"}>📲</button><button class="btn ghost sm" data-c="${d(a.party_id)}" title="کۆپی لینک">🔗</button>${P("pos.sell","cash.manage")?`<button class="btn ghost sm" data-p="${d(a.party_id)}" title="داواکردنی پارە (QR)">💳</button>`:""}</td></tr>`).join("")}</tbody></table></div>`:'<p class="muted center">هیچ قەرزدارێک نییە 🎉</p>',x("[data-w]",t).forEach(a=>a.onclick=async()=>{await K(e.find(l=>l.party_id===a.dataset.w))&&u()}),x("[data-c]",t).forEach(a=>a.onclick=async()=>{try{const l=await B(a.dataset.c);await navigator.clipboard.writeText(l).catch(()=>{}),y("✓ لینک کۆپی کرا","good")}catch(l){_(l)}}),x("[data-p]",t).forEach(a=>a.onclick=()=>{const l=e.find(n=>n.party_id===a.dataset.p);S({amount:l.total,party_id:l.party_id,party_name:l.name,note:"قەرز · "+F()})})};["#kd-q","#kd-f","#kd-h"].forEach(o=>m(o,t).addEventListener("input",u)),m("#kd-next",t).onclick=async()=>{const o=M().ids,p=i().find(a=>a.phone&&!o.includes(a.party_id));if(!p)return y("هەموویان نێردران ✓","good");await K(p)&&u()},m("#kd-tpl",t).onclick=()=>{const o=L("✎ نامەی بیرخستنەوە",`<textarea id="kt-t" rows="7" style="width:100%">${d(G())}</textarea><p class="muted sm">{name} ناو · {amount} بڕی قەرز · {shop} ناوی دوکان · {link} لینکی کەشف · {days} ڕۆژی دواکەوتن</p>`,{foot:'<button class="btn ghost" id="kt-d">بنەڕەت</button><button class="btn primary" id="kt-ok">پاشەکەوت</button>'});o.$("#kt-ok").onclick=()=>{try{localStorage.setItem(Y,o.$("#kt-t").value)}catch{}o.close(),y("✓","good")},o.$("#kt-d").onclick=()=>{o.$("#kt-t").value=O}},u()}const mt={kxpay:H,kxfib:H,kxdebt:bt},tt=[{k:"💳 پارەدانی ئەلیکترۆنی",i:"scan-barcode",to:"kxpay",p:["pos.sell","sales.create","cash.manage","cash.view"]},{k:"🔔 بیرخستنەوەی قەرز",i:"bell",to:"kxdebt",p:["customers.view","reports.view"]}];function kt(t){if(!Array.isArray(t))return t;const e=t.filter(c=>!tt.some(s=>s.to===c.to)&&c.to!=="kxfib"),r=e.findIndex(c=>c.to==="pos"||c.to==="gsell"||c.to==="qarz");return e.splice(r>=0?r+1:e.length,0,...tt),e}(()=>{let t=window.shovaRoutes||{},e=window.shovaNav||null;(window.shovaRoutes||window.shovaNav)&&(window.kayaEdition=!0);try{Object.defineProperty(window,"shovaRoutes",{configurable:!0,get:()=>({...mt,...t}),set:r=>{t=r||{},window.kayaEdition=!0}}),Object.defineProperty(window,"shovaNav",{configurable:!0,get:()=>r=>kt(e?e(r):window.kproNav?window.kproNav(r):r),set:r=>{e=r,window.kayaEdition=!0}})}catch(r){console.warn("kx",r)}})(),window.kayaPlus={version:"1.1.0",payRequest:S,payShow:N,fibRequest:dt,fibShow:ct,gatewayDialog:z,remindOne:K,statementLink:B};export{dt as fibRequest,ct as fibShow,S as payRequest,N as payShow,K as remindOne,B as statementLink};

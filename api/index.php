@@ -273,7 +273,9 @@ try {
             $lim = min(1000, (int)($in['limit'] ?? 300));
             $rows = all("SELECT id, type, number, date, party_id, currency, rate, total, total_base, paid_base, status, user_id, created_at, data FROM docs WHERE $w ORDER BY created_at DESC LIMIT $lim", $p);
             foreach ($rows as &$x) { $d = jdec($x['data']); $x['party_name'] = $d['party_name'] ?? ''; $x['user_name'] = $d['user_name'] ?? ''; $x['table'] = $d['table'] ?? null; $x['note'] = $d['note'] ?? '';
-                if (in_array($x['type'], ['kot', 'order', 'quote', 'po'])) $x['lines'] = $d['lines']; unset($x['data']); }
+                $x['due_date'] = $d['due_date'] ?? ''; $x['site'] = $d['meta']['site'] ?? ''; $x['gold'] = $d['meta']['gold'] ?? null;
+                if (in_array($x['type'], ['kot', 'order', 'quote', 'po']) || !empty($in['with_lines'])) { $x['lines'] = $d['lines'] ?? []; if (!can('cost.view')) foreach ($x['lines'] as &$__l) { unset($__l['cost_base'], $__l['unit_cost_base']); } unset($__l); }
+                unset($x['data']); }
             out($rows);
         case 'doc':
             $d = doc_get((string)$in['id']);
@@ -439,6 +441,10 @@ try {
             need('admin.audit');
             $w = 'company_id=? OR company_id IS NULL'; $p = [cid()];
             if (!empty($in['q'])) { $w = "($w) AND (action LIKE ? OR entity LIKE ? OR user_name LIKE ? OR detail LIKE ?)"; array_push($p, "%{$in['q']}%", "%{$in['q']}%", "%{$in['q']}%", "%{$in['q']}%"); }
+            foreach (['user_name' => 'user', 'entity' => 'entity', 'action' => 'action'] as $__col => $__k) if (!empty($in[$__k])) { $w = "($w) AND $__col=?"; $p[] = (string)$in[$__k]; }
+            if (!empty($in['from'])) { $w = "($w) AND at>=?"; $p[] = substr((string)$in['from'], 0, 10) . ' 00:00:00'; }
+            if (!empty($in['to'])) { $w = "($w) AND at<=?"; $p[] = substr((string)$in['to'], 0, 10) . ' 23:59:59'; }
+            if (!empty($in['limit']) && (int)$in['limit'] !== 500) { $__lim = max(50, min(5000, (int)$in['limit'])); out(all("SELECT * FROM audit WHERE $w ORDER BY at DESC LIMIT $__lim", $p)); }
             out(all("SELECT * FROM audit WHERE $w ORDER BY at DESC LIMIT 500", $p));
 
         // ---------- settings / companies / backup ----------
@@ -472,11 +478,14 @@ try {
         case 'restore':
             need('admin.backup'); if (!in_array('*', Ctx::$perms, true)) fail('permission_denied', 403);
             $b = (array)$in['backup']; if (empty($b['kaya_backup']) || empty($b['tables']['users'])) fail('backup_invalid');
+            if (empty($b['tables']['records']) || empty($b['tables']['companies'])) fail('backup_invalid');
+            if (cfg('db_driver') !== 'mysql') { try { $__bd = dirname((string)cfg('db_path')) . '/backups'; if (!is_dir($__bd)) @mkdir($__bd, 0700, true); db()->exec('VACUUM INTO ' . db()->quote($__bd . '/kaya-before-restore-' . date('Ymd-His') . '.sqlite')); } catch (Throwable $__e) { error_log('[kaya] pre-restore copy: ' . $__e->getMessage()); } }
             db()->beginTransaction();
             try {
                 foreach ($b['tables'] as $t => $rows) { if (!preg_match('/^[a-z_]+$/', $t)) continue; q("DELETE FROM $t"); foreach ($rows as $row) ins($t, $row); }
                 db()->commit();
             } catch (Throwable $e) { db()->rollBack(); throw $e; }
+            try { audit('restore', 'system', '', ['from' => $b['created_at'] ?? '', 'version' => $b['kaya_backup'] ?? '']); } catch (Throwable $__e) {}
             out(['restored' => true]);
     }
     fail('unknown_route', 404);

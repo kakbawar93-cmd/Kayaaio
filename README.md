@@ -141,6 +141,16 @@ Change them in **Admin → Roles** (permission matrix and max discount %).
 
 **21.1.1** — self-hosted fonts (no Google requests, fully offline), owner can **reset the demo company** (Admin → Companies) between client demos, exact IQD amount in the pay screen, gold items priced from the daily rate in the invoice editor, expired sessions cleaned on login, a revoked pass now shows the "access ended" screen.
 
+### 21.8.0 — Kaya Pro: every upgrade from the Shova, Kaya Gold and Kaya Plus apps, now in AIO
+- **Simple / advanced mode** (switch in the top bar; the owner can lock staff to simple) with an easy home page and a phone bottom bar.
+- **Executive dashboard**, **debts & installments centre**, **finance centre**, **full audit trail** (who / when / what changed, with filters), **notification centre**.
+- **Customer & supplier centres**, customer health, **price tiers** (retail · wholesale · master · company/project) and **negotiated per-customer prices** — enforced on the server too.
+- **Orders & reserved stock**, price lists, **supplier dues**, **purchase forecast**, **materials per job site**, **installed units & service**, **masters & commission**, **team & roles**.
+- **Telegram daily backup** (full data + day summary), **product builders** (pipes/fittings by size) and the USD-rate chip.
+- New business type **Heating & plumbing** (kW / radiator calculator, master and company prices, warranties, installation jobs) and the full **goldsmith desk** (sell, exchange, old-gold buying, stock by karat, gold weight accounts, workshop, receipts, reports).
+- Kaya Plus: FIB / FastPay / ZainCash / QiCard payment links, debt reminders, customer statement links.
+- Safety: SQLite writes lock up-front (BEGIN IMMEDIATE), the same sale can never be posted twice even when two retries arrive together, a document can only be voided once, a safety copy is taken before any restore, statements carry account and original currency.
+
 ### 21.7.0
 - Business type chooser: after login the owner picks one business, several, or Kaya AIO (all); menus, POS categories ("My business"), product fields, POS and dashboard styles adapt. Demo visitors choose their own view per device without changing the shared demo. Change any time from the dashboard, user menu or Settings → Industries.
 - Industry hubs redesigned: hero with products and 30-day sales for the business, icon tool grid, translated entity names.
@@ -167,16 +177,3 @@ Change them in **Admin → Roles** (permission matrix and max discount %).
 - Sessions: device type, demo label, sign out all other devices.
 - Settings centre with 12 tabs: business, brand, POS, inventory, currency & finance, printing, numbering, messages, security, industries, custom fields, system info.
 - Debt centre with ageing bars and WhatsApp reminders; USD-priced products auto-converted to IQD; smart quick-cash buttons; idle auto-lock; require-customer threshold; custom document prefixes.
-
-## Kaya Plus 1.1 (kx) — electronic payment gateways in Settings (2026-12-04)
-- **Settings → 💳 دەروازەی پارەدان** (`#/admin/settings?tab=pay`): one card per gateway — enable switch, test / live environment, credentials (secrets are write-only: stored on the server, never returned), cash box for receipts, callback URL, 🔌 connection test, test request, clear secrets.
-- Gateways: **FIB** (online-shop API, OAuth2), **FastPay** (QR vending: qr / status / validate / refund), **ZainCash** (merchant API v1, HS256 JWT, pay page shown as QR), **QiCard** (payment gateway, Basic auth + X-Terminal-Id, hosted card form shown as QR — beta; production API URL is entered in Settings).
-- **💳 پارەدانی ئەلیکترۆنی** (`#/kxpay`, old `#/kxfib` still works): request with gateway picker + keypad, QR drawn locally (`assets/js/kx-qr.js`, MIT qrcode-generator), live status every 3 s (the server always asks the provider; callbacks are never trusted), automatic receipt into that gateway's cash box, cancel, refund (FIB / FastPay / QiCard), per-gateway totals and filter.
-- Server: table `kx_pay` (Kaya Plus 1.0 FIB rows and settings are migrated automatically), actions `kx_pay_cfg_get|cfg_save|test|create|status|cancel|refund|list|link_doc`, public callback `kx_pub_pay_cb`; 1.0 `kx_fib_*` names still answer. Test / mock base URLs can be set in `config.php` (`kx_fib_base_stage`, `kx_fastpay_base_staging`, `kx_zaincash_base_test`, `kx_qicard_base_sandbox`, …).
-- `pay-done.html`: page the customer lands on after paying on the ZainCash / QiCard page.
-
-## Kaya Plus 1.0 (kx) — added 2026-12-04
-- **Pay with FIB** (`#/kxfib`): QR / readable code / app link payment requests through the First Iraqi Bank online-shop API (OAuth2 client credentials, stage or production), live status, cancel, refund, server callback (`api/index.php?r=kx_pub_fib_cb`, always re-checked with FIB). Optional automatic customer receipt (payment_in) into the FIB cash box when paid. Floating "FIB QR" button on POS screens. Client secret stays on the server.
-- **Debt reminders** (`#/kxdebt`): aging list, one-tap WhatsApp reminder with an editable template, "send next" queue, FIB QR for the debt.
-- **Customer statement links** (`statement.html#token`): read-only, time-limited (30 days), Kurdish / Arabic / English, printable, no login.
-- Files: `api/lib/kx.php`, `assets/js/kx.js`, `statement.html`; hooks: `api/index.php` (kx_ routes), `main.js` (window.shovaNav / window.shovaRoutes — same hooks the Shova and Gold editions use), `index.html`, `sw.js`.
