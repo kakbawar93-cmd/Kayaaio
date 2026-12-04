@@ -225,7 +225,7 @@ function seed_demo(string $company, string $ownerId): void {
     Ctx::$user = one('SELECT * FROM users WHERE id=?', [$ownerId]);
     mt_srand(2126);
     set_settings(['industries' => array_keys(INDUSTRIES), 'primary_industry' => 'retail', 'company_display' => 'Kaya Demo / کۆمپانیای نموونە',
-        'phone' => '0750 133 5383', 'address' => 'هەولێر، شەقامی ٦٠ مەتری، نزیک ڕاستەوخۆی ئیمپایەر', 'email' => 'demo@kayapc.org', 'website' => 'www.kayapc.org',
+        'phone' => '0770 123 2180 · 0750 886 7465', 'address' => 'هەولێر، شەقامی ٦٠ مەتری، نزیک ڕاستەوخۆی ئیمپایەر', 'email' => 'demo@kayapc.org', 'website' => 'www.kayapc.org',
         'receipt_header' => 'سوپاس بۆ هەڵبژاردنی ئێمە', 'receipt_footer' => 'گۆڕینەوە تا ٧ ڕۆژ بە پسوڵە · www.kayapc.org', 'invoice_terms' => "گەرەنتی بەپێی کارتی کۆمپانیا.\nکاڵای فرۆشراو بە پسوڵە دەگۆڕدرێتەوە تا ٧ ڕۆژ.",
         'gold_rates' => ['24' => 146000, '22' => 134000, '21' => 128000, '18' => 109500], 'points_per' => 1000, 'expiry_alert_days' => 60,
         'fx_board' => ['USD' => ['buy' => 1455, 'sell' => 1465], 'EUR' => ['buy' => 1680, 'sell' => 1700], 'TRY' => ['buy' => 33, 'sell' => 35]], 'public_catalog' => true]);

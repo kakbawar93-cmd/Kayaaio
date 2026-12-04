@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ckb" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>کەشف حساب · Statement</title>
+<style>
+@font-face{font-family:Vazirmatn;src:url(assets/fonts/vazirmatn-arabic.woff2) format("woff2");unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF;font-display:swap}
+@font-face{font-family:Vazirmatn;src:url(assets/fonts/vazirmatn-latin.woff2) format("woff2");unicode-range:U+0000-00FF;font-display:swap}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;font-family:Vazirmatn,system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#f6f3ec;color:#1f1a12;line-height:1.55}
+.wrap{max-width:820px;margin:0 auto;padding:18px 14px 40px}
+.card{background:#fff;border:1px solid #eadfca;border-radius:18px;padding:18px;box-shadow:0 10px 30px -22px rgba(80,60,10,.5)}
+.head{display:flex;gap:14px;align-items:center;border-bottom:3px double #d8b860;padding-bottom:12px;margin-bottom:12px}
+.head img{width:60px;height:60px;object-fit:contain;border-radius:12px;background:#fff}
+.logo{width:60px;height:60px;border-radius:14px;display:grid;place-items:center;font-size:28px;font-weight:800;color:#fff;background:linear-gradient(135deg,#d9ac3c,#a87508)}
+h1{font-size:1.25rem;margin:0}.muted{color:#7a6c54;font-size:.88rem}
+.bal{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0;padding:14px;border-radius:14px;background:linear-gradient(135deg,#fff8e4,#fbe9b6)}
+.bal b{font-size:1.6rem}.bal.zero{background:#e5f6ee}
+table{width:100%;border-collapse:collapse;font-size:.88rem}th,td{padding:7px 6px;border-bottom:1px solid #efe6d4;text-align:start}th{background:#faf3e2;color:#5e4a22;position:sticky;top:0}
+td.n,th.n{text-align:end;direction:ltr;font-variant-numeric:tabular-nums;white-space:nowrap}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+button{font:inherit;padding:.55rem 1rem;border-radius:12px;border:1px solid #e3d3a8;background:#fff;cursor:pointer}
+button.p{background:linear-gradient(135deg,#d9ac3c,#a87508);color:#fff;border:0;font-weight:700}
+.err{text-align:center;padding:40px 10px}.foot{text-align:center;margin-top:18px;font-size:.8rem;color:#9a8b70}
+.langs button{padding:.3rem .7rem;font-size:.85rem}
+@media print{body{background:#fff}.bar,.langs{display:none}.card{box-shadow:none;border:0}}
+@media (prefers-color-scheme:dark){body{background:#15110a;color:#f2e8d4}.card{background:#1e1810;border-color:#3a2f1c}th{background:#241d12;color:#e8d7a8}td,th{border-color:#3a2f1c}.bal{background:linear-gradient(135deg,#2a200c,#4a3810)}.bal.zero{background:#123326}.muted{color:#b5a689}button{background:#231c12;color:inherit;border-color:#463821}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="langs bar" style="justify-content:flex-end"><button data-l="ckb">کوردی</button><button data-l="ar">العربية</button><button data-l="en">English</button></div>
+  <div id="app" class="card"><p class="muted" style="text-align:center">…</p></div>
+  <div class="foot">Kaya POS &amp; ERP · KayaPC · www.kayapc.org</div>
+</div>
+<script>
+(function () {
+  var T = {
+    ckb: { title: "کەشف حساب", for: "بۆ", bal: "باڵانسی ماوە", zero: "هیچ قەرزێک نییە ✓", date: "بەروار", no: "ژمارە", desc: "وەسف", deb: "قەرز", cred: "پارەدان", run: "باڵانس", print: "🖨 چاپ", share: "📤 ناردن", exp: "ئەم لینکە کار دەکات تا", gen: "ئامادەکرا لە", bad: "ئەم لینکە هەڵەیە یان بەسەرچووە. تکایە داوای لینکێکی نوێ بکە.", last: "دوایین جووڵەکان", call: "📞 پەیوەندی", dir: "rtl",
+      types: { sale: "فرۆشتن", sale_return: "گەڕاوە", payment_in: "پارەدان", payment_out: "پارەدان", journal: "تۆمار", opening_balance: "باڵانسی سەرەتا", purchase: "کڕین", purchase_return: "گەڕاوە" } },
+    ar: { title: "كشف حساب", for: "إلى", bal: "الرصيد المتبقي", zero: "لا يوجد دين ✓", date: "التاريخ", no: "الرقم", desc: "البيان", deb: "مدين", cred: "دائن", run: "الرصيد", print: "🖨 طباعة", share: "📤 مشاركة", exp: "صالح حتى", gen: "أُعدّ في", bad: "الرابط غير صالح أو منتهي. اطلب رابطاً جديداً.", last: "آخر الحركات", call: "📞 اتصال", dir: "rtl",
+      types: { sale: "مبيعات", sale_return: "مرتجع", payment_in: "دفعة", payment_out: "دفعة", journal: "قيد", opening_balance: "رصيد افتتاحي", purchase: "مشتريات", purchase_return: "مرتجع" } },
+    en: { title: "Account statement", for: "For", bal: "Balance due", zero: "Nothing owed ✓", date: "Date", no: "No.", desc: "Description", deb: "Debit", cred: "Credit", run: "Balance", print: "🖨 Print", share: "📤 Share", exp: "Link valid until", gen: "Generated", bad: "This link is invalid or has expired. Please ask for a new one.", last: "Latest entries", call: "📞 Call", dir: "ltr",
+      types: { sale: "Sale", sale_return: "Return", payment_in: "Payment", payment_out: "Payment", journal: "Entry", opening_balance: "Opening balance", purchase: "Purchase", purchase_return: "Return" } }
+  };
+  var lang = localStorage.getItem("kx_stmt_lang") || "ckb"; if (!T[lang]) lang = "ckb";
+  var data = null, err = null, tok = location.hash.replace(/^#/, "");
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function fmt(v, cur) { v = Number(v) || 0; var d = cur === "IQD" ? 0 : 2; return v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }) + (cur === "IQD" ? " د.ع" : " " + cur); }
+  function draw() {
+    var t = T[lang], el = document.getElementById("app"); document.documentElement.lang = lang; document.documentElement.dir = t.dir; document.title = t.title + (data ? " · " + data.company.name : "");
+    if (err) { el.innerHTML = '<div class="err"><div style="font-size:3rem">🔒</div><p>' + esc(t.bad) + "</p></div>"; return; }
+    if (!data) return;
+    var c = data.company, cur = c.currency || "IQD", b = Number(data.balance) || 0;
+    var rows = data.rows.slice().reverse().map(function (r) {
+      return "<tr><td>" + esc(r.date) + "</td><td>" + esc(r.number || "") + "</td><td>" + esc((t.types[r.type] || r.type || "") + (r.memo ? " · " + r.memo : "")) + '</td><td class="n">' + (r.debit ? fmt(r.debit, cur) : "") + '</td><td class="n">' + (r.credit ? fmt(r.credit, cur) : "") + '</td><td class="n"><b>' + fmt(r.balance, cur) + "</b></td></tr>";
+    }).join("");
+    el.innerHTML = '<div class="head">' + (c.logo ? '<img src="' + esc(c.logo) + '" alt="">' : '<div class="logo">' + esc((c.name || "K").charAt(0)) + "</div>") +
+      "<div><h1>" + esc(c.name) + '</h1><div class="muted">' + esc([c.address, c.phone].filter(Boolean).join(" · ")) + "</div></div></div>" +
+      "<div><b>" + esc(t.title) + "</b> — " + esc(t.for) + ": <b>" + esc(data.party.name) + "</b></div>" +
+      '<div class="bal' + (b <= 0.5 ? " zero" : "") + '"><span>' + esc(b <= 0.5 ? t.zero : t.bal) + "</span>" + (b > 0.5 ? "<b>" + fmt(b, cur) + "</b>" : "") + "</div>" +
+      '<div class="bar"><button class="p" id="pr">' + t.print + '</button><button id="sh">' + t.share + "</button>" + (c.phone ? '<button id="cl">' + t.call + "</button>" : "") + "</div>" +
+      '<div class="muted">' + esc(t.last) + '</div><div class="scroll"><table><thead><tr><th>' + t.date + "</th><th>" + t.no + "</th><th>" + t.desc + '</th><th class="n">' + t.deb + '</th><th class="n">' + t.cred + '</th><th class="n">' + t.run + "</th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      '<p class="muted">' + esc(t.gen) + " " + esc(data.generated_at) + " UTC · " + esc(t.exp) + " " + esc(String(data.expires_at).slice(0, 10)) + "</p>";
+    document.getElementById("pr").onclick = function () { window.print(); };
+    document.getElementById("sh").onclick = function () { var u = location.href; if (navigator.share) navigator.share({ title: t.title, url: u }).catch(function () {}); else { try { navigator.clipboard.writeText(u); } catch (e) {} } };
+    var cl = document.getElementById("cl"); if (cl) cl.onclick = function () { location.href = "tel:" + String(c.phone).replace(/[^\d+]/g, ""); };
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("[data-l]"), function (b) { b.onclick = function () { lang = b.getAttribute("data-l"); try { localStorage.setItem("kx_stmt_lang", lang); } catch (e) {} draw(); }; });
+  if (tok.length < 20) { err = true; draw(); return; }
+  fetch("api/index.php?r=kx_pub_stmt&t=" + encodeURIComponent(tok), { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (j) { if (j && j.ok) data = j.data; else err = true; draw(); }).catch(function () { err = true; draw(); });
+})();
+</script>
+</body>
+</html>

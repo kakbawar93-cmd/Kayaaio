@@ -147,8 +147,11 @@ try {
             out(['company' => settings($co)['company_display'], 'currency' => base_cur(), 'items' => $items]);
     }
 
+    // Kaya Plus (kx): FIB payments, statement links — public endpoints
+    if (str_starts_with($r, 'kx_pub_') && is_file(__DIR__ . '/lib/kx.php')) { require_once __DIR__ . '/lib/kx.php'; kx_public($r, $in); fail('unknown_action', 404); }
     // ---------- authenticated ----------
     authenticate();
+    if (str_starts_with($r, 'kx_') && is_file(__DIR__ . '/lib/kx.php')) { require_once __DIR__ . '/lib/kx.php'; kx_route($r, $in); fail('unknown_action', 404); }
     switch ($r) {
         case 'logout':
             q('DELETE FROM sessions WHERE token_hash=?', [Ctx::$session['token_hash']]); out(true);

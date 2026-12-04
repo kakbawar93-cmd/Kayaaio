@@ -167,3 +167,9 @@ Change them in **Admin → Roles** (permission matrix and max discount %).
 - Sessions: device type, demo label, sign out all other devices.
 - Settings centre with 12 tabs: business, brand, POS, inventory, currency & finance, printing, numbering, messages, security, industries, custom fields, system info.
 - Debt centre with ageing bars and WhatsApp reminders; USD-priced products auto-converted to IQD; smart quick-cash buttons; idle auto-lock; require-customer threshold; custom document prefixes.
+
+## Kaya Plus 1.0 (kx) — added 2026-12-04
+- **Pay with FIB** (`#/kxfib`): QR / readable code / app link payment requests through the First Iraqi Bank online-shop API (OAuth2 client credentials, stage or production), live status, cancel, refund, server callback (`api/index.php?r=kx_pub_fib_cb`, always re-checked with FIB). Optional automatic customer receipt (payment_in) into the FIB cash box when paid. Floating "FIB QR" button on POS screens. Client secret stays on the server.
+- **Debt reminders** (`#/kxdebt`): aging list, one-tap WhatsApp reminder with an editable template, "send next" queue, FIB QR for the debt.
+- **Customer statement links** (`statement.html#token`): read-only, time-limited (30 days), Kurdish / Arabic / English, printable, no login.
+- Files: `api/lib/kx.php`, `assets/js/kx.js`, `statement.html`; hooks: `api/index.php` (kx_ routes), `main.js` (window.shovaNav / window.shovaRoutes — same hooks the Shova and Gold editions use), `index.html`, `sw.js`.
