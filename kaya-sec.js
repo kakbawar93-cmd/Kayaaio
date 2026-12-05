@@ -36,8 +36,31 @@
     });
   }
   const origFetch = window.fetch.bind(window);
+  /* ---- 0) business-type editions: load the right edition for the open business ---- */
+  const EDITIONS = { pharmacy: 'pharma' };
+  function edition(boot) {
+    try {
+      const ind = boot && boot.settings && boot.settings.primary_industry || '';
+      const want = EDITIONS[ind] ? ind : '', cur = localStorage.getItem('kaya_ed') || '';
+      if (want !== cur) {
+        if (want) localStorage.setItem('kaya_ed', want); else localStorage.removeItem('kaya_ed');
+        const id = localStorage.getItem('kaya_ident') || 'kaya';
+        if (want && id === 'kaya') localStorage.setItem('kaya_ident', EDITIONS[want]);
+        if (!want && Object.values(EDITIONS).includes(id)) localStorage.setItem('kaya_ident', 'kaya');
+      }
+      if ((window.__kayaEd || '') !== want && sessionStorage.getItem('kaya_ed_once') !== want + '|' + (boot.company || '')) {
+        sessionStorage.setItem('kaya_ed_once', want + '|' + (boot.company || ''));
+        setTimeout(() => location.reload(), 50);
+      }
+    } catch {}
+  }
   window.fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : (input && input.url) || '';
+    if (/api\/index\.php\?r=boot(&|$)/.test(url)) {
+      const res = await origFetch(input, init);
+      res.clone().json().then(j => j && j.ok && edition(j.data)).catch(() => {});
+      return res;
+    }
     if (!/api\/index\.php\?r=login(&|$)/.test(url) || !init || typeof init.body !== 'string') return origFetch(input, init);
     let res = await origFetch(input, init);
     let j; try { j = await res.clone().json(); } catch { return res; }

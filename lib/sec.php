@@ -4,7 +4,7 @@
 // two-step verification (TOTP), encrypted secrets, device sessions. Loaded by api/index.php and /sec/api.php.
 declare(strict_types=1);
 
-const KAYA_SEC_VERSION = '1.3.0';
+const KAYA_SEC_VERSION = '1.4.0';
 require_once __DIR__ . '/guard.php';
 
 /* ---------------- storage ---------------- */
