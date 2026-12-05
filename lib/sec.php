@@ -4,7 +4,7 @@
 // two-step verification (TOTP), encrypted secrets, device sessions. Loaded by api/index.php and /sec/api.php.
 declare(strict_types=1);
 
-const KAYA_SEC_VERSION = '1.0.2';
+const KAYA_SEC_VERSION = '1.0.3';
 
 /* ---------------- storage ---------------- */
 function sec_tables(): void {
@@ -92,12 +92,12 @@ function sso_cfg(): array {
 }
 function sso_cfg_save(array $in): void {
     $cur = jdec(val("SELECT v FROM meta WHERE k='sec:sso'"));
-    $allowed = ['google' => ['enabled', 'client_id', 'client_secret'], 'facebook' => ['enabled', 'app_id', 'app_secret', 'graph_version'],
-        'apple' => ['enabled', 'services_id', 'team_id', 'key_id', 'private_key']];
+    $allowed = ['google' => ['disabled', 'client_id', 'client_secret'], 'facebook' => ['disabled', 'app_id', 'app_secret', 'graph_version'],
+        'apple' => ['disabled', 'services_id', 'team_id', 'key_id', 'private_key']];
     foreach ($allowed as $p => $fields) foreach ($fields as $f) {
         if (!array_key_exists($f, (array)($in[$p] ?? []))) continue;
         $v = $in[$p][$f];
-        if ($f === 'enabled') { $cur[$p][$f] = (bool)$v; continue; }
+        if ($f === 'disabled') { $cur[$p][$f] = (bool)$v; unset($cur[$p]['enabled']); continue; }
         $v = trim((string)$v);
         if (in_array($f, SEC_SECRET_FIELDS, true)) { if ($v === '' || str_contains($v, '•')) continue; $v = sec_enc($v); } // blank / masked = keep the saved secret
         $cur[$p][$f] = mb_substr($v, 0, 4000);
@@ -108,7 +108,7 @@ function sso_cfg_save(array $in): void {
 }
 function sso_ready(string $p): bool {
     $c = sso_cfg()[$p] ?? [];
-    if (empty($c['enabled'])) return false;
+    if (!empty($c['disabled'])) return false; // a provider is on as soon as its keys are saved, unless the owner switches it off
     return match ($p) {
         'google' => !empty($c['client_id']) && !empty($c['client_secret']),
         'facebook' => !empty($c['app_id']) && !empty($c['app_secret']),
@@ -119,7 +119,7 @@ function sso_ready(string $p): bool {
 /** what is missing for a provider (no secret values, only yes/no) */
 function sso_missing(string $p): array {
     $c = sso_cfg()[$p] ?? []; $need = ['google' => ['client_id', 'client_secret'], 'facebook' => ['app_id', 'app_secret'], 'apple' => ['services_id', 'team_id', 'key_id', 'private_key']][$p] ?? [];
-    $m = empty($c['enabled']) ? ['enabled'] : [];
+    $m = !empty($c['disabled']) ? ['switched_off'] : [];
     foreach ($need as $f) if (empty($c[$f])) $m[] = $f;
     return $m;
 }

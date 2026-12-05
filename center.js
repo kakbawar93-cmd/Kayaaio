@@ -85,25 +85,25 @@ function providerCard() {
   const r = ME.redirects;
   return `<div class="card"><h2>⚙️ ڕێکخستنی چوونەژوورەوە بە تۆڕەکان <span class="en">Sign-in providers (owner)</span></h2>
   <p class="d">ئەم ناونیشانانە کۆپی بکە و لە Google Cloud / Meta / Apple دایبنێ. نهێنییەکان بە شێوەی شفرەکراو (AES-256) هەڵدەگیرێن و هەرگیز نیشان نادرێنەوە.</p>
-  <div class="list" style="margin-bottom:10px">${['google','facebook','apple'].map(p => { const m = (ME.status || {})[p] || []; return `<div class="item"><div class="prov ${p}">${ICON[p]}</div><div class="grow"><b>${NAMES[p]}</b><small>${m.length ? 'کەم ماوە / missing: ' + esc(m.join(', ')) : 'ئامادەیە · Ready'}</small></div><span class="pill ${m.length ? 'off' : ''}">${m.length ? 'OFF' : 'ON'}</span></div>`; }).join('')}</div>
+  <div class="list" style="margin-bottom:10px">${['google','facebook','apple'].map(p => { const m = (ME.status || {})[p] || []; return `<div class="item"><div class="prov ${p}">${ICON[p]}</div><div class="grow"><b>${NAMES[p]}</b><small style="white-space:normal">${m.length ? 'کەم ماوە / missing: ' + esc(m.join(', ')) : 'ئامادەیە · Ready'}</small></div><span class="pill ${m.length ? 'off' : ''}">${m.length ? 'OFF' : 'ON'}</span></div>`; }).join('')}</div>
   <div id="cfg"><button class="btn" id="cfgload">کردنەوەی ڕێکخستن</button></div>
   <template id="cfgtpl">
     <details open><summary><span class="prov">G</span>Google</summary>
-      <div class="sw"><input type="checkbox" data-k="google.enabled" id="ge"><label for="ge">چالاک</label></div>
+      <div class="sw"><input type="checkbox" data-k="google.disabled" id="ge"><label for="ge">ڕاگرتن (Switch off)</label></div>
       <label class="f"><span>Authorized redirect URI — لە Google Cloud دابنێ</span><div class="copy" data-copy>${esc(r.google)}</div></label>
       <label class="f"><span>Authorized JavaScript origin</span><div class="copy" data-copy>${esc(location.origin)}</div></label>
       <label class="f"><span>Client ID</span><input class="ltr" data-k="google.client_id" placeholder="xxxx.apps.googleusercontent.com"></label>
       <label class="f"><span>Client secret</span><input class="ltr" type="password" data-k="google.client_secret" placeholder="GOCSPX-…" autocomplete="off"></label>
     </details>
     <details><summary><span class="prov facebook">f</span>Facebook</summary>
-      <div class="sw"><input type="checkbox" data-k="facebook.enabled" id="fe"><label for="fe">چالاک</label></div>
+      <div class="sw"><input type="checkbox" data-k="facebook.disabled" id="fe"><label for="fe">ڕاگرتن (Switch off)</label></div>
       <label class="f"><span>Valid OAuth Redirect URI</span><div class="copy" data-copy>${esc(r.facebook)}</div></label>
       <label class="f"><span>Data Deletion Request URL</span><div class="copy" data-copy>${esc(ME.fb_delete_url)}</div></label>
       <label class="f"><span>App ID</span><input class="ltr" data-k="facebook.app_id"></label>
       <label class="f"><span>App secret</span><input class="ltr" type="password" data-k="facebook.app_secret" autocomplete="off"></label>
     </details>
     <details><summary><span class="prov apple"></span>Apple</summary>
-      <div class="sw"><input type="checkbox" data-k="apple.enabled" id="ae"><label for="ae">چالاک</label></div>
+      <div class="sw"><input type="checkbox" data-k="apple.disabled" id="ae"><label for="ae">ڕاگرتن (Switch off)</label></div>
       <label class="f"><span>Return URL</span><div class="copy" data-copy>${esc(r.apple)}</div></label>
       <label class="f"><span>Domain</span><div class="copy" data-copy>${esc(location.host)}</div></label>
       <label class="f"><span>Services ID (client_id)</span><input class="ltr" data-k="apple.services_id" placeholder="org.kayapc.aio.web"></label>
