@@ -3,7 +3,7 @@
     Enter-to-sign-in, honest online status on the login screen, "," instead of "،" in English.
     Editions extend it: window.kayaFix.add("ku|ar|en\n…"), window.kayaFix.hide(["#/route", …]), window.kayaFix.onRender(fn).
     © 2024-2026 KayaPC Team · Ibrahim Qandily · www.kayapc.org */
-import { S } from "./core.js";
+import { S, toast } from "./core.js";
 import { DICT } from "./kaya-i18n-data.js";
 
 if (!window.kayaFix) {
@@ -154,8 +154,33 @@ if (!window.kayaFix) {
     addEventListener("hashchange", () => setTimeout(() => queue(document.body), 60));
     addEventListener("online", () => { pillChecked = 0; onlinePill(); });
   };
+  /* 21.9.1 · buttons that used to do nothing silently now say why (empty cart, no low-stock items) */
+  const TT = (k, a, e) => (lang() === 0 ? a : lang() === 1 ? e : k);
+  const quiet = (e) => {
+    const b = e.target.closest && e.target.closest("button"); if (!b) return;
+    // period buttons on reports (Month · YTD · All) show which one is chosen
+    if (b.dataset.q && b.parentElement && b.parentElement.classList.contains("seg")) b.parentElement.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+    if (!b.id) return;
+    if (["a-hold", "a-pay", "a-disc", "a-coupon", "a-kitchen", "a-note"].includes(b.id) && /^#\/pos/.test(location.hash) && document.querySelector(".cart-empty")) {
+      e.stopImmediatePropagation(); e.preventDefault();
+      toast(TT("سەبەتەکە بەتاڵە — سەرەتا کاڵا زیاد بکە (بارکۆد بخوێنەرەوە یان کاڵایەک هەڵبژێرە)", "السلة فارغة — أضف صنفاً أولاً (امسح الباركود أو اختر صنفاً)", "The cart is empty — add an item first (scan a barcode or tap a product)"), "warn");
+      const q = document.querySelector("#pos-q"); if (q) q.focus();
+    } else if (b.id === "po" && /^#\/stock/.test(location.hash)) {
+      const low = document.querySelector(".kpi.bad b"); if (low && +String(low.textContent).replace(/\D/g, "") === 0) { e.stopImmediatePropagation(); toast(TT("هیچ کاڵایەکی کەمبوو نییە — بۆ کاڵاکان «کەمترین بڕ» دابنێ", "لا توجد أصناف ناقصة — حدد «الحد الأدنى» للأصناف", "No low-stock items — set a minimum quantity on your products"), "info"); }
+    }
+  };
+  addEventListener("click", quiet, true);
+  // a blocked pop-up (TV display, print window) no longer breaks the button: say how to allow it
+  const _open = window.open;
+  window.open = function (...a) {
+    const w = _open.apply(this, a);
+    if (w || /noopener|noreferrer/i.test(String(a[2] || ""))) return w; // "noopener" always returns null by design
+    toast(TT("وێبگەڕەکە پەنجەرەی نوێی ڕێگری کرد — لە شریتی ناونیشان «Allow pop-ups» بکە بۆ ئەم ماڵپەڕە", "المتصفح منع النافذة المنبثقة — اسمح بالنوافذ المنبثقة لهذا الموقع", "The browser blocked the pop-up — allow pop-ups for this site"), "warn", 6000);
+    const noop = () => {}; return { document: { write: noop, writeln: noop, open: noop, close: noop, body: null }, focus: noop, print: noop, close: noop, closed: true, location: {} };
+  };
+
   window.kayaFix = {
-    version: "21.9.0",
+    version: "21.9.1",
     add: (txt) => { add(txt); if (document.body) queue(document.body); },
     hide: (routes, tools) => { HIDE.push(...(routes || [])); HIDE_TOOLS.push(...(tools || [])); if (document.body) queue(document.body); },
     onRender: (fn) => HOOKS.push(fn),

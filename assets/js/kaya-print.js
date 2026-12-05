@@ -495,7 +495,7 @@ function preview(job, ctx, st) {
     if (prn().dedupe && d && recentlyPrinted(d.number, 20000) && !confirm(`${d.number} ئێستا چاپ کرا. دووبارە؟`)) return;
     m.close(); sendJob(res, ctx, st, prof);
   };
-  const ro = window.ResizeObserver ? new ResizeObserver(() => { if (zoom === "fit") m.$("#spv-p").style.zoom = fitZoom(m.$("#spv-s"), st.fmt); }) : null;
+  const ro = window.ResizeObserver ? new ResizeObserver(() => { const p = m.$("#spv-p"), sg = m.$("#spv-s"); if (!p || !sg || !sg.isConnected) { ro && ro.disconnect(); return; } if (zoom === "fit") p.style.zoom = fitZoom(sg, st.fmt); }) : null; // closed preview: stop watching
   ro && ro.observe(m.$("#spv-s"));
   draw(); dot();
   setTimeout(() => m.$("#spv-go").focus(), 60);
@@ -632,7 +632,7 @@ async function designer(el) {
     if (my !== seq) return;
     const res = build(job, ctx, cfg({ ...D, titles: D.titles }), { fmt, copies: 1, kind: kind === "delivery" ? "delivery" : kind === "official" ? "official" : undefined, official: kind === "official",
       off: kind === "official" ? { ministry: "وەزارەتی کارەبا", directorate: "بەڕێوەبەرایەتی گشتی کارەبای سلێمانی", department: "بەشی کڕین", letter_no: "2026/1184", contract_no: "C-77/2026", po_no: "PO-5521", recipient: "ئەندازیار ئاراس محەمەد" } : {} });
-    const s = $("#pd-s"), p = $("#pd-p");
+    const s = $("#pd-s"), p = $("#pd-p"); if (!s || !p) return; // left the page meanwhile
     p.innerHTML = paperHtml(res, fmt); p.style.zoom = fitZoom(s, fmt);
   };
   const refresh = (() => { let t; return () => { clearTimeout(t); t = setTimeout(prev, 120); }; })();
@@ -676,7 +676,7 @@ async function designer(el) {
 }
 
 export const printRoutes = { printset: designer };
-window.kayaPrint = { version: "21.9.0", cfg, build, kuWords, amountWords, qrSvg, reprintDoc, printDocs, DEF };
+window.kayaPrint = { version: "21.9.1", cfg, build, kuWords, amountWords, qrSvg, reprintDoc, printDocs, DEF };
 window.kayaRoutes = { ...(window.kayaRoutes || {}), printset: designer, printers: (...a) => import("./kaya-printers.js").then(m => m.printerRoutes.printers(...a)) };
 // AIO menu: Settings → Print design + Printers (editions with their own menu add them themselves)
 window.kayaNav = (items) => {
@@ -686,7 +686,7 @@ window.kayaNav = (items) => {
     const add = [[L("🖨 دیزاینی چاپ و پسوڵە", "🖨 تصميم الطباعة والفواتير", "🖨 Print & receipt design"), "printset", null, "admin.settings"], [L("🖨 پرینتەر و چاپی بێدەنگ", "🖨 الطابعات والطباعة الصامتة", "🖨 Printers & silent printing"), "printers", null, null]];
     const has = (to) => items.some((x) => x.to === to || (x.kids || []).some((k) => k[1] === to));
     const g = items.find((x) => (x.kids || []).some((k) => k[1] === "admin/settings"));
-    for (const k of add) if (!has(k[1])) { if (g) g.kids = [...g.kids, k]; else items.push({ k: k[0], i: "printer", to: k[1], p: k[3] ? [k[3]] : [] }); }
+    for (const k of add) if (!has(k[1])) { if (g) g.kids = [...g.kids, k]; else items.push({ k: k[0], i: "printer", to: k[1], p: k[3] ? [k[3]] : ["pos.sell", "admin.settings"] }); }
   } catch (e) { console.warn("kaya print nav", e); }
   return items;
 };

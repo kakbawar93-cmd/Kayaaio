@@ -768,3 +768,12 @@ html.dark .sh-fxlive{background:#0f2a22;border-color:#14532d}html.dark .sh-fxliv
 
 /* 21.8.1 · login online pill */
 .k-online { color: #12704a !important; }
+
+/* 21.9.1 · phones: the print designer fits the screen (no sideways page), tab rows wrap */
+.seg.wrap { flex-wrap: wrap; height: auto; }
+@media (max-width: 1000px) {
+  .pd { grid-template-columns: minmax(0, 1fr) !important; }
+  .pd > *, .pd-side, .pd-prev { min-width: 0; max-width: 100%; }
+  .pd-stage, .spv-stage { overflow: auto; max-width: 100%; }
+  .pd .row.wrap, .pd .seg { flex-wrap: wrap; }
+}

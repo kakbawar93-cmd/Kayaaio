@@ -208,7 +208,7 @@ try {
             $e = (string)$in['entity']; entity_ok($e); if (ENTITY_PERMS[$e][1]) need(ENTITY_PERMS[$e][1]);
             $data = (array)$in['data'];
             if ($e === 'product' && !can('cost.view')) unset($data['cost']);
-            if ($e === 'product' && empty($data['name'])) fail('name_required');
+            if ($e === 'product' && (array_key_exists('name', $data) ? trim((string)$data['name']) === '' : !(!empty($data['id']) && rec_get((string)$data['id'], 'product')))) fail('name_required'); // 21.9.1: an update of an existing product may send only the changed fields
             if ($e === 'product' && !empty($data['barcode'])) foreach (rec_list('product') as $p) if (($p['barcode'] ?? '') === $data['barcode'] && $p['id'] !== ($data['id'] ?? '')) fail('barcode_duplicate');
             out(scrub($e, rec_save($e, $data)));
         case 'save_many':
