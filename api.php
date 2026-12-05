@@ -33,7 +33,7 @@ const SEC_BIND = '__Host-kaya_sso';
 
 try {
     if (function_exists('migrate')) migrate();
-    sec_tables(); sec_tables2();
+    sec_tables(); sec_tables3();
     sec_autoupdate();
     switch ($a) {
         /* ---------- public ---------- */
@@ -93,7 +93,10 @@ try {
             db()->beginTransaction();
             try {
                 sec_ensure_roles();
-                $real = create_company($biz, 'IQD', false, ['retail']);
+                $ind = (string)($code['industry'] ?? '') ?: (string)($in['industry'] ?? '');
+                if (!isset(INDUSTRIES[$ind])) $ind = isset(INDUSTRIES['retail']) ? 'retail' : (string)array_key_first(INDUSTRIES);
+                $real = create_company($biz, 'IQD', false, [$ind]);
+                try { set_settings(['primary_industry' => $ind, 'industries' => [$ind], 'company_display' => $biz], $real); } catch (Throwable $e) {}
                 $demo = (int)$code['demo'] ? create_company($biz . ' · Demo', 'IQD', true, array_keys(INDUSTRIES)) : null;
                 $uid = uid();
                 $base = strtolower(preg_replace('/[^a-z0-9]+/i', '', explode('@', (string)$who['email'])[0]) ?: 'user');
@@ -103,7 +106,7 @@ try {
                 if ($demo) seed_demo($demo, $uid);
                 ins('sec_identities', ['id' => uid(), 'user_id' => $uid, 'provider' => $who['provider'], 'sub' => $who['sub'], 'email' => mb_substr((string)$who['email'], 0, 190), 'name' => mb_substr((string)$who['name'], 0, 190), 'created_at' => now(), 'last_used' => now()]);
                 $exp = (int)$code['days'] > 0 ? gmdate('Y-m-d H:i:s', time() + 86400 * (int)$code['days']) : null;
-                ins('sec_members', ['user_id' => $uid, 'parent_id' => null, 'kind' => 'tenant', 'code_id' => $code['id'], 'email' => mb_substr((string)$who['email'], 0, 190), 'business' => $biz, 'account_expires' => $exp, 'created_at' => now()]);
+                ins('sec_members', ['user_id' => $uid, 'parent_id' => null, 'kind' => 'tenant', 'code_id' => $code['id'], 'email' => mb_substr((string)$who['email'], 0, 190), 'business' => $biz, 'account_expires' => $exp, 'created_at' => now(), 'industry' => $ind]);
                 q('UPDATE sec_codes SET uses=uses+1 WHERE id=?', [$code['id']]);
                 q('DELETE FROM sec_tokens WHERE k=?', [$pk]);
                 $u = one('SELECT * FROM users WHERE id=?', [$uid]);
@@ -211,34 +214,66 @@ try {
             audit('team_save', 'user', $id, ['role' => $role]); jout(true);
 
         /* ---------- Super Admin: activation codes and customer accounts ---------- */
+        case 'admin_meta': // Super Admin dashboard numbers + business types
+            same_origin_post(); authenticate(); if (!sec_is_owner()) fail('permission_denied', 403);
+            $n = now(); $soon = gmdate('Y-m-d H:i:s', time() + 3 * 86400);
+            jout(['industries' => array_keys(INDUSTRIES), 'stats' => [
+                'codes_ready' => (int)val('SELECT COUNT(*) FROM sec_codes WHERE revoked=0 AND uses<max_uses AND (valid_until IS NULL OR valid_until>?)', [$n]),
+                'accounts' => (int)val("SELECT COUNT(*) FROM sec_members WHERE kind='tenant'"),
+                'active' => (int)val("SELECT COUNT(*) FROM sec_members m JOIN users u ON u.id=m.user_id WHERE m.kind='tenant' AND u.active=1 AND (m.account_expires IS NULL OR m.account_expires>?)", [$n]),
+                'expiring' => (int)val("SELECT COUNT(*) FROM sec_members WHERE kind='tenant' AND account_expires>? AND account_expires<?", [$n, $soon]),
+                'expired' => (int)val("SELECT COUNT(*) FROM sec_members WHERE kind='tenant' AND account_expires<?", [$n]),
+                'week' => (int)val("SELECT COUNT(*) FROM sec_members WHERE kind='tenant' AND created_at>?", [gmdate('Y-m-d H:i:s', time() - 7 * 86400)])]]);
         case 'codes_list':
             same_origin_post(); authenticate(); if (!sec_is_owner()) fail('permission_denied', 403);
-            jout(all('SELECT id, hint, label, days, max_uses, uses, demo, revoked, valid_until, created_at FROM sec_codes ORDER BY created_at DESC LIMIT 300'));
+            $rows = all('SELECT c.*, (SELECT COUNT(*) FROM sec_members m WHERE m.code_id=c.id) used_by FROM sec_codes c ORDER BY c.created_at DESC LIMIT 500');
+            $n = now();
+            jout(array_map(function ($c) use ($n) {
+                $st = $c['revoked'] ? 'revoked' : ((int)$c['uses'] >= (int)$c['max_uses'] ? 'used' : ($c['valid_until'] && $c['valid_until'] < $n ? 'expired' : 'ready'));
+                $code = ''; if (!empty($c['code_enc'])) { try { $code = sec_dec($c['code_enc']); } catch (Throwable $e) {} }
+                return ['id' => $c['id'], 'code' => $code, 'hint' => $c['hint'], 'label' => $c['label'], 'phone' => $c['phone'] ?? '', 'note' => $c['note'] ?? '', 'industry' => $c['industry'] ?? '', 'plan' => $c['plan'] ?? '',
+                    'days' => (int)$c['days'], 'max_uses' => (int)$c['max_uses'], 'uses' => (int)$c['uses'], 'demo' => (int)$c['demo'], 'valid_until' => $c['valid_until'], 'created_at' => $c['created_at'], 'status' => $st];
+            }, $rows));
         case 'code_create':
             same_origin_post(); authenticate(); if (!sec_is_owner()) fail('permission_denied', 403);
-            $n = max(1, min(20, (int)($in['count'] ?? 1))); $out = [];
+            $n = max(1, min(50, (int)($in['count'] ?? 1))); $out = [];
+            $ind = (string)($in['industry'] ?? ''); if ($ind !== '' && !isset(INDUSTRIES[$ind])) $ind = '';
+            $plan = in_array($in['plan'] ?? '', ['demo', 'trial', 'monthly', 'yearly', 'lifetime', 'custom'], true) ? $in['plan'] : 'custom';
+            $phone = preg_replace('/[^0-9+]/', '', (string)($in['phone'] ?? ''));
             for ($i = 0; $i < $n; $i++) {
                 $c = sec_new_code(); $id = uid();
-                ins('sec_codes', ['id' => $id, 'code_hash' => hash('sha256', sec_code_norm($c)), 'hint' => substr($c, -4), 'label' => mb_substr(trim((string)($in['label'] ?? '')), 0, 120),
+                ins('sec_codes', ['id' => $id, 'code_hash' => hash('sha256', sec_code_norm($c)), 'hint' => substr($c, -4), 'label' => mb_substr(trim((string)($in['label'] ?? '')), 0, 120) . ($n > 1 ? ' #' . ($i + 1) : ''),
                     'days' => max(0, min(3650, (int)($in['days'] ?? 7))), 'max_uses' => max(1, min(500, (int)($in['max_uses'] ?? 1))), 'uses' => 0, 'demo' => empty($in['no_demo']) ? 1 : 0, 'revoked' => 0,
-                    'valid_until' => !empty($in['valid_days']) ? gmdate('Y-m-d H:i:s', time() + 86400 * max(1, min(365, (int)$in['valid_days']))) : null, 'created_by' => Ctx::$user['id'], 'created_at' => now()]);
-                $out[] = $c;
+                    'valid_until' => !empty($in['valid_days']) ? gmdate('Y-m-d H:i:s', time() + 86400 * max(1, min(365, (int)$in['valid_days']))) : null, 'created_by' => Ctx::$user['id'], 'created_at' => now(),
+                    'phone' => mb_substr($phone, 0, 40), 'note' => mb_substr(trim((string)($in['note'] ?? '')), 0, 250), 'industry' => $ind, 'code_enc' => sec_enc($c), 'plan' => $plan]);
+                $out[] = ['id' => $id, 'code' => $c];
             }
-            audit('code_create', 'code', '', ['count' => $n, 'days' => (int)($in['days'] ?? 7), 'label' => $in['label'] ?? '']);
-            jout(['codes' => $out]); // shown once; only a hash is stored
-        case 'code_revoke':
+            audit('code_create', 'code', '', ['count' => $n, 'days' => (int)($in['days'] ?? 7), 'plan' => $plan, 'industry' => $ind, 'label' => $in['label'] ?? '']);
+            jout(['codes' => $out]);
+        case 'code_update':
+            same_origin_post(); authenticate(); if (!sec_is_owner()) fail('permission_denied', 403);
+            $id = (string)($in['id'] ?? ''); $act = (string)($in['action'] ?? '');
+            if ($act === 'revoke') q('UPDATE sec_codes SET revoked=1 WHERE id=?', [$id]);
+            elseif ($act === 'restore') q('UPDATE sec_codes SET revoked=0 WHERE id=?', [$id]);
+            elseif ($act === 'more_uses') q('UPDATE sec_codes SET max_uses=max_uses+? WHERE id=?', [max(1, min(100, (int)($in['n'] ?? 1))), $id]);
+            elseif ($act === 'delete') { if (val('SELECT uses FROM sec_codes WHERE id=?', [$id])) fail('code_in_use'); q('DELETE FROM sec_codes WHERE id=?', [$id]); }
+            else fail('bad_action');
+            audit('code_' . $act, 'code', $id); jout(true);
+        case 'code_revoke': // older screens
             same_origin_post(); authenticate(); if (!sec_is_owner()) fail('permission_denied', 403);
             q('UPDATE sec_codes SET revoked=1 WHERE id=?', [(string)($in['id'] ?? '')]); audit('code_revoke', 'code', (string)($in['id'] ?? '')); jout(true);
         case 'accounts_list':
             same_origin_post(); authenticate(); if (!sec_is_owner()) fail('permission_denied', 403);
-            jout(all("SELECT m.user_id, m.email, m.business, m.account_expires, m.created_at, u.username, u.name, u.active, u.last_login, c.hint code_hint,
+            jout(all("SELECT m.user_id, m.email, m.business, m.industry, m.account_expires, m.created_at, u.username, u.name, u.active, u.last_login, c.hint code_hint, c.label code_label, c.phone,
                 (SELECT COUNT(*) FROM sec_members x WHERE x.parent_id=m.user_id) team FROM sec_members m JOIN users u ON u.id=m.user_id LEFT JOIN sec_codes c ON c.id=m.code_id WHERE m.kind='tenant' ORDER BY m.created_at DESC LIMIT 500"));
         case 'account_update':
             same_origin_post(); authenticate(); if (!sec_is_owner()) fail('permission_denied', 403);
             $id = (string)($in['id'] ?? ''); $m = sec_member($id); if (!$m || $m['kind'] !== 'tenant') fail('not_found', 404);
             $act = (string)($in['action'] ?? '');
             $team = array_column(all("SELECT user_id FROM sec_members WHERE parent_id=?", [$id]), 'user_id');
-            if ($act === 'extend') { $base = max(time(), $m['account_expires'] ? strtotime($m['account_expires'] . ' UTC') : time()); q('UPDATE sec_members SET account_expires=? WHERE user_id=?', [gmdate('Y-m-d H:i:s', $base + 86400 * max(1, min(3650, (int)($in['days'] ?? 30)))), $id]); q('UPDATE users SET active=1 WHERE id=?', [$id]); }
+            if ($act === 'extend' || $act === 'shorten') { $dd = max(1, min(3650, (int)($in['days'] ?? 30))) * ($act === 'shorten' ? -1 : 1); $base = $m['account_expires'] ? strtotime($m['account_expires'] . ' UTC') : time(); if ($act === 'extend') $base = max(time(), $base);
+                q('UPDATE sec_members SET account_expires=? WHERE user_id=?', [gmdate('Y-m-d H:i:s', $base + 86400 * $dd), $id]); if ($act === 'extend') q('UPDATE users SET active=1 WHERE id=?', [$id]); }
+            elseif ($act === 'extend_old') { $base = max(time(), $m['account_expires'] ? strtotime($m['account_expires'] . ' UTC') : time()); q('UPDATE sec_members SET account_expires=? WHERE user_id=?', [gmdate('Y-m-d H:i:s', $base + 86400 * max(1, min(3650, (int)($in['days'] ?? 30)))), $id]); q('UPDATE users SET active=1 WHERE id=?', [$id]); }
             elseif ($act === 'permanent') { q('UPDATE sec_members SET account_expires=NULL WHERE user_id=?', [$id]); q('UPDATE users SET active=1 WHERE id=?', [$id]); }
             elseif ($act === 'disable') { foreach (array_merge([$id], $team) as $x) { q('UPDATE users SET active=0 WHERE id=?', [$x]); q('DELETE FROM sessions WHERE user_id=?', [$x]); } }
             elseif ($act === 'enable') { q('UPDATE users SET active=1 WHERE id=?', [$id]); }

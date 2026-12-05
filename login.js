@@ -23,6 +23,9 @@ async function buttons(note = '') {
     <a class="btn ghost" style="width:100%;justify-content:center;margin-top:8px" href="../">چوونەژوورەوە بە وشەی نهێنی</a>`;
 }
 const h = new URLSearchParams(location.hash.slice(1));
+const qcode = new URLSearchParams(location.search).get('code');
+if (qcode) { try { sessionStorage.setItem('kaya_code', qcode); } catch {} }
+const savedCode = (() => { try { return sessionStorage.getItem('kaya_code') || ''; } catch { return ''; } })();
 history.replaceState(null, '', location.pathname); // keep codes out of history
 if (h.get('h')) {
   post('redeem', { code: h.get('h') }).then(enter).catch(e => buttons(`<div class="msg bad">${esc(msg(e))}</div>`));
@@ -31,12 +34,12 @@ if (h.get('h')) {
   $('#st').innerHTML = `<div class="msg info">👋 بەخێربێیت${email ? ' <span dir="ltr">' + esc(email) + '</span>' : ''}</div>
     <p style="margin:6px 0">بۆ دروستکردنی کاری خۆت، <b>کۆدی چالاککردن</b> بنووسە کە لە KayaPC وەرتگرتووە.</p>
     <form id="f"><label class="f" style="text-align:start"><span>ناوی کار / دووکان</span><input id="biz" placeholder="Ali Market" maxlength="80"></label>
-    <label class="f" style="text-align:start"><span>کۆدی چالاککردن</span><input id="code" class="ltr" autocapitalize="characters" placeholder="KAYA-XXXX-XXXX-XXXX" style="letter-spacing:2px;font-weight:800;text-align:center"></label>
+    <label class="f" style="text-align:start"><span>کۆدی چالاککردن</span><input id="code" class="ltr" autocapitalize="characters" placeholder="KAYA-XXXX-XXXX-XXXX" value="${esc(savedCode)}" style="letter-spacing:2px;font-weight:800;text-align:center"></label>
     <div id="e"></div><button class="btn pri" style="width:100%;justify-content:center;margin-top:8px">چالاککردن و دەستپێکردن</button></form>
     <p class="d" style="margin-top:14px">کۆدت نییە؟ پەیوەندی بکە: <a href="https://wa.me/9647701232180" dir="ltr">0770 123 2180</a><br>هەژمارت هەیە؟ <a href="../">بە وشەی نهێنی بچۆ ژوورەوە</a> و لە «پاراستن» Google ببەستە.</p>`;
   $('#f').onsubmit = async ev => {
     ev.preventDefault(); const btn = ev.submitter || $('#f button'); btn.disabled = true; btn.textContent = 'چاوەڕوان بە… کارەکەت دروست دەکرێت';
-    try { enter(await post('activate', { ticket, code: $('#code').value, business: $('#biz').value })); }
+    try { const t = await post('activate', { ticket, code: $('#code').value, business: $('#biz').value }); try { sessionStorage.removeItem('kaya_code'); } catch {} enter(t); }
     catch (e) { $('#e').innerHTML = `<div class="msg bad">${esc(msg(e))}</div>`; btn.disabled = false; btn.textContent = 'چالاککردن و دەستپێکردن'; if (e === 'sso_code_invalid') setTimeout(() => buttons(), 1800); }
   };
 } else if (h.get('m')) {
@@ -51,5 +54,5 @@ if (h.get('h')) {
   };
 } else {
   const why = h.get('why') ? `<br><small style="direction:ltr;display:block;opacity:.8">${esc(h.get('why'))}</small>` : '';
-  buttons(h.get('err') ? `<div class="msg bad">${esc(msg(h.get('err')))}${why}</div>` : '');
+  buttons(h.get('err') ? `<div class="msg bad">${esc(msg(h.get('err')))}${why}</div>` : (savedCode ? `<div class="msg ok">🎟 کۆدی چالاککردنت ئامادەیە<br><b dir="ltr">${esc(savedCode)}</b><br><small>بە Google بچۆ ژوورەوە بۆ دەستپێکردن</small></div>` : ''));
 }

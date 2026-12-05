@@ -4,7 +4,7 @@
 // two-step verification (TOTP), encrypted secrets, device sessions. Loaded by api/index.php and /sec/api.php.
 declare(strict_types=1);
 
-const KAYA_SEC_VERSION = '1.2.0';
+const KAYA_SEC_VERSION = '1.3.0';
 require_once __DIR__ . '/guard.php';
 
 /* ---------------- storage ---------------- */
@@ -272,6 +272,14 @@ function sec_tables2(): void {
     q('CREATE TABLE IF NOT EXISTS sec_members (user_id VARCHAR(64) PRIMARY KEY, parent_id VARCHAR(64), kind VARCHAR(16) NOT NULL, code_id VARCHAR(32), email VARCHAR(191), business VARCHAR(191), account_expires VARCHAR(32), created_at VARCHAR(32))');
     ins('meta', ['k' => 'sec:schema2', 'v' => '1']);
 }
+/** 1.3: codes remember the customer, phone, business type and (encrypted) the code itself so it can be shared again */
+function sec_tables3(): void {
+    static $d = false; if ($d) return; $d = true; sec_tables2();
+    if (val("SELECT v FROM meta WHERE k='sec:schema3'") === '1') return;
+    foreach (['phone VARCHAR(40)', 'note VARCHAR(255)', 'industry VARCHAR(40)', 'code_enc TEXT', 'plan VARCHAR(16)'] as $col) { try { q("ALTER TABLE sec_codes ADD COLUMN $col"); } catch (Throwable $e) {} }
+    try { q('ALTER TABLE sec_members ADD COLUMN industry VARCHAR(40)'); } catch (Throwable $e) {}
+    ins('meta', ['k' => 'sec:schema3', 'v' => '1']);
+}
 function sec_all_perms(): array { return defined('PERMS') ? PERMS : []; }
 function sec_role_defs(): array {
     $all = sec_all_perms();
@@ -282,7 +290,7 @@ function sec_role_defs(): array {
         SEC_ROLE_TENANT => ['name' => 'خاوەنی کار · Business owner', 'perms' => array_values(array_diff($all, ['admin.users', 'admin.roles', 'admin.passes', 'admin.backup'])), 'max_discount' => 100],
     ];
 }
-function sec_member(string $uid): ?array { sec_tables2(); return one('SELECT * FROM sec_members WHERE user_id=?', [$uid]); }
+function sec_member(string $uid): ?array { sec_tables3(); return one('SELECT * FROM sec_members WHERE user_id=?', [$uid]); }
 /** false when a trial / team account has run out of time (the account is then switched off) */
 function sec_account_ok(array $u): bool {
     $m = sec_member($u['id']);

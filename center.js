@@ -11,7 +11,7 @@ const ERR = {
   network: 'ئینتەرنێت نییە', mfa_already_on: 'پێشتر چالاک کراوە', sso_exchange_failed: 'پەیوەندی بە دابینکەرەوە سەرکەوتوو نەبوو',
   cancelled: 'هەڵوەشێنرایەوە', not_linked: 'ئەم هەژمارە بە هیچ بەکارهێنەرێک نەبەستراوە',
   username_taken: 'ئەم ناوی بەکارهێنەرە پێشتر هەیە', username_invalid: 'ناوی بەکارهێنەر: ٣-٣٢ پیتی ئینگلیزی/ژمارە', password_too_short: 'وشەی نهێنی کورتە (لانیکەم ١٠)',
-  password_needs_mix: 'وشەی نهێنی پیت و ژمارە تێدا بێت', password_common: 'وشەی نهێنی زۆر ئاسانە', account_expired: 'ماوەی هەژمار تەواو بووە'
+  password_needs_mix: 'وشەی نهێنی پیت و ژمارە تێدا بێت', password_common: 'وشەی نهێنی زۆر ئاسانە', account_expired: 'ماوەی هەژمار تەواو بووە', code_in_use: 'ئەم کۆدە بەکارهاتووە، تەنها دەتوانیت هەڵیبوەشێنیتەوە', bad_action: 'هەڵە'
 };
 const errText = e => ERR[(e && (e.code || e.message)) || ''] || ((e && (e.code || e.message)) || 'هەڵە').replaceAll('_', ' ');
 
@@ -83,7 +83,7 @@ function render() {
       <small>${esc(s.ip)} · ${esc(ago(s.last_seen))}</small></div>${s.current ? '' : `<button class="btn sm ghost bad" data-end="${esc(s.id)}">دەرکردن</button>`}</div>`).join('')}</div>
     ${m.sessions.length > 1 ? '<div class="row" style="margin-top:10px"><button class="btn bad" data-end="others">دەرکردنی هەموو ئامێرەکانی تر</button></div>' : ''}</div>`);
   if (plan) out.push(teamCard());
-  if (m.owner) out.push(codesCard(), accountsCard(), providerCard());
+  if (m.owner) out.push('<div id="adminui"></div>', providerCard());
   $('#root').innerHTML = out.join('');
   wire();
 }
@@ -197,7 +197,7 @@ function wire() {
   on('#tadd', async b => { const role = (document.querySelector('[name=tr]:checked') || {}).value;
     try { await api('team_save', { name: $('#tn').value, username: $('#tu').value, password: $('#tp').value, role }); flash('✓ زیاد کرا — بە ناوی بەکارهێنەر و وشەی نهێنی دەچێتە ژوورەوە'); $('#tn').value = $('#tu').value = $('#tp').value = ''; loadTeam(); }
     catch (e) { flash(errText(e), 'bad'); } });
-  if (ME.owner) loadOwnerLists();
+  if (ME.owner) import('./admin-ui.js?v=1.3.0').then(x => x.mount($('#adminui'), { api, esc, flash, ago, errText })).catch(e => flash('admin-ui: ' + e.message, 'bad'));
   if (ME.member && ME.member.kind === 'tenant') loadTeam();
 }
 
