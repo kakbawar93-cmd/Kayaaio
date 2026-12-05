@@ -1,0 +1,1 @@
+(function(){var c=new URLSearchParams(location.search).get('code');if(c&&/^[a-f0-9]{16}$/.test(c)){var d=document.getElementById('fbcode');d.className='msg ok';d.textContent='✓ داواکاری سڕینەوەی Facebook وەرگیرا و زانیارییەکان سڕدرانەوە · Facebook data deletion completed · Code: '+c;}})();

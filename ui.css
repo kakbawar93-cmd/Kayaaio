@@ -1,0 +1,50 @@
+/* Kaya Security Center · © KayaPC */
+@font-face{font-family:Zain;src:url(../assets/fonts/zain-arabic-400-normal.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Zain;src:url(../assets/fonts/zain-arabic-800-normal.woff2) format("woff2");font-weight:800;font-display:swap}
+@font-face{font-family:Zain;src:url(../assets/fonts/zain-latin-400-normal.woff2) format("woff2");font-weight:400;unicode-range:U+0000-00FF;font-display:swap}
+@font-face{font-family:Zain;src:url(../assets/fonts/zain-latin-800-normal.woff2) format("woff2");font-weight:800;unicode-range:U+0000-00FF;font-display:swap}
+:root{--bg:#0a0506;--card:#140b0d;--line:#2a1a1d;--tx:#f7f4f4;--mut:#a99a9c;--red:#e11d2e;--red2:#ff4655;--ok:#22c55e;--warn:#f59e0b}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--tx);font:17px/1.6 Zain,Vazirmatn,system-ui,sans-serif}
+body{min-height:100vh;background:radial-gradient(1200px 500px at 100% -10%,#3a0b12 0,transparent 60%),var(--bg)}
+a{color:var(--red2)}
+.wrap{max-width:760px;margin:0 auto;padding:22px 16px 60px}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.logo{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,var(--red),#7a0c16);display:grid;place-items:center;font-weight:800;font-size:22px;box-shadow:0 8px 24px #e11d2e40}
+.top h1{font-size:22px;margin:0;line-height:1.2}.top small{color:var(--mut);display:block;font-size:13px}
+.top .sp{flex:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin:14px 0}
+.card h2{margin:0 0 4px;font-size:19px;display:flex;align-items:center;gap:8px}
+.card h2 .en{color:var(--mut);font-size:13px;font-weight:400;margin-inline-start:auto}
+.card p.d{color:var(--mut);margin:0 0 12px;font-size:15px}
+.btn{appearance:none;border:1px solid var(--line);background:#1d1013;color:var(--tx);padding:10px 16px;border-radius:12px;font:inherit;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:8px;text-decoration:none;min-height:44px}
+.btn:hover{border-color:#5a2a31}.btn.pri{background:var(--red);border-color:var(--red)}.btn.pri:hover{background:var(--red2)}
+.btn.sm{padding:6px 10px;min-height:34px;font-size:14px}.btn.ghost{background:transparent}.btn.bad{color:#ff8a95}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.list{display:flex;flex-direction:column;gap:8px}
+.item{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:#0f0809}
+.item .grow{flex:1;min-width:0}.item b{display:block}.item small{color:var(--mut);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;text-align:start}
+.pill{font-size:12px;padding:2px 9px;border-radius:99px;background:#22c55e22;color:#4ade80;font-weight:800}.pill.off{background:#f59e0b22;color:#fbbf24}.pill.me{background:#3b82f622;color:#93c5fd}
+.prov{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-weight:900;background:#fff;color:#111;flex:none}
+.prov.facebook{background:#1877f2;color:#fff}.prov.apple{background:#000;color:#fff;border:1px solid #333}
+label.f{display:block;margin:8px 0}label.f span{display:block;font-size:14px;color:var(--mut);margin-bottom:4px}
+input,textarea{width:100%;font:inherit;color:var(--tx);background:#0f0809;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+input:focus,textarea:focus{outline:2px solid #e11d2e80;border-color:transparent}
+textarea{min-height:110px;direction:ltr;font-family:ui-monospace,monospace;font-size:13px}
+input.ltr,.ltr{direction:ltr;text-align:left}
+.otp{font-size:28px;letter-spacing:10px;text-align:center;direction:ltr;font-weight:800}
+.qr{background:#fff;border-radius:14px;padding:10px;width:max-content;margin:8px 0}.qr svg{display:block;width:200px;height:200px}
+.codes{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;direction:ltr;font-family:ui-monospace,monospace;font-weight:800;background:#0f0809;padding:12px;border-radius:12px;border:1px dashed #5a2a31}
+.msg{padding:10px 14px;border-radius:12px;margin:10px 0;font-weight:800}.msg.ok{background:#22c55e1f;color:#4ade80}.msg.bad{background:#e11d2e22;color:#ff8a95}.msg.info{background:#3b82f61f;color:#93c5fd}
+.copy{direction:ltr;font-family:ui-monospace,monospace;font-size:13px;background:#0f0809;border:1px solid var(--line);border-radius:10px;padding:8px 10px;word-break:break-all;cursor:pointer}
+.copy:after{content:"  ⧉";color:var(--mut)}
+details{border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:8px 0;background:#0f0809}
+summary{cursor:pointer;font-weight:800;display:flex;align-items:center;gap:10px}
+.sw{display:flex;align-items:center;gap:8px;margin:8px 0}.sw input{width:auto;transform:scale(1.3)}
+.foot{color:var(--mut);text-align:center;font-size:13px;margin-top:26px}
+.center{max-width:420px;margin:8vh auto;text-align:center}
+.ssob{width:100%;justify-content:center;margin:6px 0;background:#fff;color:#111;border-color:#fff}
+.ssob.facebook{background:#1877f2;color:#fff;border-color:#1877f2}.ssob.apple{background:#000;color:#fff;border-color:#444}
+.hide{display:none!important}
+@media (max-width:520px){.codes{grid-template-columns:1fr}.top h1{font-size:19px}}

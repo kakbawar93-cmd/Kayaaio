@@ -1,0 +1,15 @@
+# Kaya Security Center
+Options -Indexes
+DirectoryIndex index.html
+<FilesMatch "\.(md|txt|json|sh|py)$">
+  Require all denied
+</FilesMatch>
+<IfModule mod_headers.c>
+  Header always set X-Frame-Options "DENY"
+  Header always set Referrer-Policy "no-referrer"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
+  <FilesMatch "\.(html|js|php)$">
+    Header set Cache-Control "no-store"
+  </FilesMatch>
+</IfModule>
