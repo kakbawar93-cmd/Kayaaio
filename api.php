@@ -9,6 +9,7 @@ require $__root . '/api/lib/core.php';
 foreach (['license', 'engine', 'reports', 'schema'] as $__l) if (is_file("$__root/api/lib/$__l.php")) require_once "$__root/api/lib/$__l.php";
 require __DIR__ . '/lib/sec.php';
 require __DIR__ . '/lib/install.php';
+if (!function_exists('create_company')) { foreach (['engine', 'schema'] as $__l) if (is_file("$__root/api/lib/$__l.php")) require_once "$__root/api/lib/$__l.php"; }
 
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: no-store');
@@ -32,7 +33,7 @@ const SEC_BIND = '__Host-kaya_sso';
 
 try {
     if (function_exists('migrate')) migrate();
-    sec_tables();
+    sec_tables(); sec_tables2();
     sec_autoupdate();
     switch ($a) {
         /* ---------- public ---------- */
@@ -78,6 +79,40 @@ try {
             header('Content-Type: application/json');
             echo json_encode(['url' => sec_base() . '/delete-account.html?code=' . $code, 'confirmation_code' => $code]); exit;
 
+        case 'activate': // new account: activation code -> own business (+ own demo business)
+            same_origin_post();
+            if (sec_too_many('code_failed', 10, 3600)) fail('too_many_attempts', 429);
+            $pk = 'p:' . hash('sha256', (string)($in['ticket'] ?? ''));
+            $tk = one('SELECT * FROM sec_tokens WHERE k=? AND exp>?', [$pk, now()]);
+            if (!$tk) fail('sso_code_invalid', 401);
+            $who = jdec($tk['v']);
+            $code = one('SELECT * FROM sec_codes WHERE code_hash=?', [hash('sha256', sec_code_norm((string)($in['code'] ?? '')))]);
+            if (!$code || $code['revoked'] || (int)$code['uses'] >= (int)$code['max_uses'] || ($code['valid_until'] && $code['valid_until'] < now())) { audit('code_failed', 'code', substr(sec_code_norm((string)($in['code'] ?? '')), -4)); fail('code_invalid', 403); }
+            if (one('SELECT 1 FROM sec_identities WHERE provider=? AND sub=?', [$who['provider'], $who['sub']])) fail('identity_taken', 409);
+            $biz = trim(mb_substr((string)($in['business'] ?? ''), 0, 80)) ?: (($who['name'] ?: 'My business'));
+            db()->beginTransaction();
+            try {
+                sec_ensure_roles();
+                $real = create_company($biz, 'IQD', false, ['retail']);
+                $demo = (int)$code['demo'] ? create_company($biz . ' · Demo', 'IQD', true, array_keys(INDUSTRIES)) : null;
+                $uid = uid();
+                $base = strtolower(preg_replace('/[^a-z0-9]+/i', '', explode('@', (string)$who['email'])[0]) ?: 'user');
+                do { $un = substr($base, 0, 16) . '.' . substr(bin2hex(random_bytes(3)), 0, 5); } while (val('SELECT 1 FROM users WHERE username=?', [$un]));
+                ins('users', ['id' => $uid, 'username' => $un, 'name' => mb_substr($who['name'] ?: $biz, 0, 120), 'pass_hash' => '!', 'role_id' => SEC_ROLE_TENANT,
+                    'company_ids' => jd(array_values(array_filter([$real, $demo]))), 'lang' => 'ckb', 'active' => 1, 'created_at' => now(), 'failed' => 0]);
+                if ($demo) seed_demo($demo, $uid);
+                ins('sec_identities', ['id' => uid(), 'user_id' => $uid, 'provider' => $who['provider'], 'sub' => $who['sub'], 'email' => mb_substr((string)$who['email'], 0, 190), 'name' => mb_substr((string)$who['name'], 0, 190), 'created_at' => now(), 'last_used' => now()]);
+                $exp = (int)$code['days'] > 0 ? gmdate('Y-m-d H:i:s', time() + 86400 * (int)$code['days']) : null;
+                ins('sec_members', ['user_id' => $uid, 'parent_id' => null, 'kind' => 'tenant', 'code_id' => $code['id'], 'email' => mb_substr((string)$who['email'], 0, 190), 'business' => $biz, 'account_expires' => $exp, 'created_at' => now()]);
+                q('UPDATE sec_codes SET uses=uses+1 WHERE id=?', [$code['id']]);
+                q('DELETE FROM sec_tokens WHERE k=?', [$pk]);
+                $u = one('SELECT * FROM users WHERE id=?', [$uid]);
+                Ctx::$user = $u; Ctx::$company = $real;
+                audit('account_activated', 'user', $uid, ['business' => $biz, 'email' => $who['email'], 'code' => $code['hint'], 'days' => (int)$code['days']]);
+                db()->commit();
+            } catch (Throwable $e) { if (db()->inTransaction()) db()->rollBack(); throw $e; }
+            jout(sec_open_session($u, $who['provider'] . '+activation'));
+
         /* ---------- signed-in user ---------- */
         case 'me':
             authenticate();
@@ -91,7 +126,8 @@ try {
                 'sessions' => $sess, 'installed' => sec_installed(), 'version' => KAYA_SEC_VERSION,
                 'redirects' => array_combine(SEC_PROVIDERS, array_map('sso_redirect_uri', SEC_PROVIDERS)),
                 'fb_delete_url' => sec_base() . '/sec/api.php?a=fb_delete',
-                'status' => sec_is_owner() ? array_combine(SEC_PROVIDERS, array_map('sso_missing', SEC_PROVIDERS)) : null]);
+                'status' => sec_is_owner() ? array_combine(SEC_PROVIDERS, array_map('sso_missing', SEC_PROVIDERS)) : null,
+                'member' => sec_member(Ctx::$user['id']), 'role_name' => (string)val('SELECT name FROM roles WHERE id=?', [Ctx::$user['role_id']])]);
 
         case 'link_start': // connect Google / Facebook / Apple to the signed-in account
             same_origin_post(); authenticate();
@@ -146,6 +182,68 @@ try {
             elseif (strlen($id) === 16) q('DELETE FROM sessions WHERE user_id=? AND token_hash LIKE ?', [Ctx::$user['id'], $id . '%']);
             audit('sessions_ended', 'user', Ctx::$user['id'], ['which' => $id === 'others' ? 'others' : 'one']);
             jout(true);
+
+        /* ---------- a business owner's own team (Admin / Cashier inside their business only) ---------- */
+        case 'team_list':
+            same_origin_post(); authenticate(); $m = sec_member(Ctx::$user['id']); if (!$m || $m['kind'] !== 'tenant') fail('permission_denied', 403);
+            jout(array_map(fn($x) => ['id' => $x['id'], 'username' => $x['username'], 'name' => $x['name'], 'role_id' => $x['role_id'], 'active' => (int)$x['active'], 'last_login' => $x['last_login'] ?? null],
+                all("SELECT u.* FROM users u JOIN sec_members m ON m.user_id=u.id WHERE m.parent_id=? AND m.kind='member' ORDER BY u.created_at", [Ctx::$user['id']])));
+        case 'team_save':
+            same_origin_post(); authenticate(); $m = sec_member(Ctx::$user['id']); if (!$m || $m['kind'] !== 'tenant') fail('permission_denied', 403);
+            sec_ensure_roles();
+            $role = in_array($in['role'] ?? '', [SEC_ROLE_TENANT, SEC_ROLE_CASHIER], true) ? $in['role'] : SEC_ROLE_CASHIER; // Admin of their business = same rights as them
+            $id = (string)($in['id'] ?? '');
+            if ($id !== '') {
+                if (!one("SELECT 1 FROM sec_members WHERE user_id=? AND parent_id=? AND kind='member'", [$id, Ctx::$user['id']])) fail('not_found', 404);
+                $row = ['role_id' => $role, 'active' => !empty($in['active']) ? 1 : 0, 'name' => mb_substr(trim((string)($in['name'] ?? '')), 0, 120) ?: 'User'];
+                if (!empty($in['password'])) { need_strong_pw((string)$in['password'], ''); $row['pass_hash'] = password_hash((string)$in['password'], PASSWORD_DEFAULT); }
+                upd('users', $row, 'id=?', [$id]); if (!$row['active']) q('DELETE FROM sessions WHERE user_id=?', [$id]);
+            } else {
+                $un = strtolower(trim((string)($in['username'] ?? '')));
+                if (!preg_match('/^[a-z0-9._-]{3,32}$/', $un)) fail('username_invalid');
+                if (one('SELECT 1 FROM users WHERE username=?', [$un])) fail('username_taken');
+                need_strong_pw((string)($in['password'] ?? ''), $un);
+                $id = uid();
+                ins('users', ['id' => $id, 'username' => $un, 'name' => mb_substr(trim((string)($in['name'] ?? $un)), 0, 120), 'pass_hash' => password_hash((string)$in['password'], PASSWORD_DEFAULT), 'role_id' => $role,
+                    'company_ids' => Ctx::$user['company_ids'], 'lang' => 'ckb', 'active' => 1, 'created_at' => now(), 'failed' => 0]);
+                ins('sec_members', ['user_id' => $id, 'parent_id' => Ctx::$user['id'], 'kind' => 'member', 'code_id' => null, 'email' => null, 'business' => $m['business'], 'account_expires' => null, 'created_at' => now()]);
+            }
+            audit('team_save', 'user', $id, ['role' => $role]); jout(true);
+
+        /* ---------- Super Admin: activation codes and customer accounts ---------- */
+        case 'codes_list':
+            same_origin_post(); authenticate(); if (!sec_is_owner()) fail('permission_denied', 403);
+            jout(all('SELECT id, hint, label, days, max_uses, uses, demo, revoked, valid_until, created_at FROM sec_codes ORDER BY created_at DESC LIMIT 300'));
+        case 'code_create':
+            same_origin_post(); authenticate(); if (!sec_is_owner()) fail('permission_denied', 403);
+            $n = max(1, min(20, (int)($in['count'] ?? 1))); $out = [];
+            for ($i = 0; $i < $n; $i++) {
+                $c = sec_new_code(); $id = uid();
+                ins('sec_codes', ['id' => $id, 'code_hash' => hash('sha256', sec_code_norm($c)), 'hint' => substr($c, -4), 'label' => mb_substr(trim((string)($in['label'] ?? '')), 0, 120),
+                    'days' => max(0, min(3650, (int)($in['days'] ?? 7))), 'max_uses' => max(1, min(500, (int)($in['max_uses'] ?? 1))), 'uses' => 0, 'demo' => empty($in['no_demo']) ? 1 : 0, 'revoked' => 0,
+                    'valid_until' => !empty($in['valid_days']) ? gmdate('Y-m-d H:i:s', time() + 86400 * max(1, min(365, (int)$in['valid_days']))) : null, 'created_by' => Ctx::$user['id'], 'created_at' => now()]);
+                $out[] = $c;
+            }
+            audit('code_create', 'code', '', ['count' => $n, 'days' => (int)($in['days'] ?? 7), 'label' => $in['label'] ?? '']);
+            jout(['codes' => $out]); // shown once; only a hash is stored
+        case 'code_revoke':
+            same_origin_post(); authenticate(); if (!sec_is_owner()) fail('permission_denied', 403);
+            q('UPDATE sec_codes SET revoked=1 WHERE id=?', [(string)($in['id'] ?? '')]); audit('code_revoke', 'code', (string)($in['id'] ?? '')); jout(true);
+        case 'accounts_list':
+            same_origin_post(); authenticate(); if (!sec_is_owner()) fail('permission_denied', 403);
+            jout(all("SELECT m.user_id, m.email, m.business, m.account_expires, m.created_at, u.username, u.name, u.active, u.last_login, c.hint code_hint,
+                (SELECT COUNT(*) FROM sec_members x WHERE x.parent_id=m.user_id) team FROM sec_members m JOIN users u ON u.id=m.user_id LEFT JOIN sec_codes c ON c.id=m.code_id WHERE m.kind='tenant' ORDER BY m.created_at DESC LIMIT 500"));
+        case 'account_update':
+            same_origin_post(); authenticate(); if (!sec_is_owner()) fail('permission_denied', 403);
+            $id = (string)($in['id'] ?? ''); $m = sec_member($id); if (!$m || $m['kind'] !== 'tenant') fail('not_found', 404);
+            $act = (string)($in['action'] ?? '');
+            $team = array_column(all("SELECT user_id FROM sec_members WHERE parent_id=?", [$id]), 'user_id');
+            if ($act === 'extend') { $base = max(time(), $m['account_expires'] ? strtotime($m['account_expires'] . ' UTC') : time()); q('UPDATE sec_members SET account_expires=? WHERE user_id=?', [gmdate('Y-m-d H:i:s', $base + 86400 * max(1, min(3650, (int)($in['days'] ?? 30)))), $id]); q('UPDATE users SET active=1 WHERE id=?', [$id]); }
+            elseif ($act === 'permanent') { q('UPDATE sec_members SET account_expires=NULL WHERE user_id=?', [$id]); q('UPDATE users SET active=1 WHERE id=?', [$id]); }
+            elseif ($act === 'disable') { foreach (array_merge([$id], $team) as $x) { q('UPDATE users SET active=0 WHERE id=?', [$x]); q('DELETE FROM sessions WHERE user_id=?', [$x]); } }
+            elseif ($act === 'enable') { q('UPDATE users SET active=1 WHERE id=?', [$id]); }
+            else fail('bad_action');
+            audit('account_' . $act, 'user', $id, ['days' => $in['days'] ?? null]); jout(true);
 
         /* ---------- owner ---------- */
         case 'config_get':
@@ -247,7 +345,12 @@ function sso_callback(string $p, array $in): void {
         audit('sso_linked', 'user', $st['link'], ['provider' => $p, 'email' => $who['email']]);
         go(sec_base() . '/sec/#linked=' . $p);
     }
-    if (!$idt) { audit('sso_unknown', 'identity', $p); back('err=not_linked'); } // no auto sign-up: only accounts the owner created can sign in
+    if (!$idt) { // new person: they may open their own business with an activation code from KayaPC
+        $ticket = b64u(random_bytes(24));
+        sec_tok_put('p:' . hash('sha256', $ticket), ['provider' => $p, 'sub' => $who['sub'], 'email' => $who['email'], 'name' => $who['name']], 1800);
+        audit('sso_new_person', 'identity', $p, ['email' => $who['email']]);
+        back('p=' . $ticket . '&e=' . rawurlencode($who['email']));
+    }
     $u = one('SELECT * FROM users WHERE id=? AND active=1', [$idt['user_id']]);
     if (!$u || str_starts_with($u['username'], 'pass:')) back('err=user_disabled');
     q('UPDATE sec_identities SET last_used=?, email=COALESCE(NULLIF(?, \'\'), email) WHERE id=?', [now(), mb_substr($who['email'], 0, 190), $idt['id']]);

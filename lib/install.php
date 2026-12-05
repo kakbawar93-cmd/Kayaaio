@@ -34,7 +34,11 @@ function sec_install(): array {
     });
     // 4) offline service worker: never cache the Security Center / sign-in pages as the app shell
     $patch('sw.js', fn(string $s) => str_contains($s, '"/sec/"') ? $s : str_replace('t.pathname.includes("/data/"))', 't.pathname.includes("/data/")||t.pathname.includes("/sec/"))', $s));
-    // 5) public legal pages at the site root (Google / Meta / Apple ask for these links)
+    // 5) only the Super Admin can change the Super Admin account
+    $patch('api/index.php', fn(string $s) => str_contains($s, 'sec_user_save_gate') ? $s : str_replace("        case 'user_save':\n            need('admin.users');", "        case 'user_save':\n            need('admin.users');\n            if (function_exists('sec_user_save_gate')) sec_user_save_gate(\$in); // Kaya Security Layer", $s));
+    // 6) roles: Super Admin, Admin, Cashier, Business owner
+    sec_ensure_roles();
+    // 7) public legal pages at the site root (Google / Meta / Apple ask for these links)
     foreach (['privacy.html', 'terms.html', 'delete-account.html'] as $pg) {
         $src = dirname(__DIR__) . "/pages/$pg"; $dst = "$root/$pg";
         if (is_file($src) && @file_get_contents($dst) !== file_get_contents($src)) { copy($src, $dst); $done[$pg] = 'published'; } else $done[$pg] = 'already';
@@ -50,4 +54,12 @@ function sec_autoupdate(): void {
     if (val("SELECT v FROM meta WHERE k='sec:installed_ver'") === KAYA_SEC_VERSION) return;
     if (!sec_installed()) return;
     try { sec_install(); } catch (Throwable $e) { error_log('[kaya-sec] autoupdate: ' . $e->getMessage()); }
+}
+
+function sec_ensure_roles(): void {
+    foreach (sec_role_defs() as $id => $r) {
+        if (one('SELECT 1 FROM roles WHERE id=?', [$id])) q('UPDATE roles SET perms=? WHERE id=?', [jd($r['perms']), $id]);
+        else ins('roles', ['id' => $id, 'name' => $r['name'], 'perms' => jd($r['perms']), 'max_discount' => $r['max_discount'], 'system' => 1]);
+    }
+    q("UPDATE roles SET name=? WHERE id='owner'", ['سوپەر ئەدمین · Super Admin']);
 }

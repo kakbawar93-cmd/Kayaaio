@@ -4,7 +4,7 @@
 // two-step verification (TOTP), encrypted secrets, device sessions. Loaded by api/index.php and /sec/api.php.
 declare(strict_types=1);
 
-const KAYA_SEC_VERSION = '1.0.3';
+const KAYA_SEC_VERSION = '1.1.0';
 
 /* ---------------- storage ---------------- */
 function sec_tables(): void {
@@ -54,7 +54,7 @@ function sec_dec(string $box): string {
 function b64u(string $s): string { return rtrim(strtr(base64_encode($s), '+/', '-_'), '='); }
 function b64u_dec(string $s): string { return (string)base64_decode(strtr($s, '-_', '+/') . str_repeat('=', (4 - strlen($s) % 4) % 4)); }
 function sec_ip(): string { return (string)($_SERVER['REMOTE_ADDR'] ?? ''); }
-function sec_is_owner(): bool { return (Ctx::$user['role_id'] ?? '') === 'owner'; }
+function sec_is_owner(): bool { return (Ctx::$user['role_id'] ?? '') === 'owner'; } // the Super Admin
 function sec_base(): string {
     $h = strtolower((string)($_SERVER['HTTP_HOST'] ?? ''));
     $base = (string)(sso_cfg()['base_url'] ?? '');
@@ -241,6 +241,7 @@ function sec_too_many(string $action, int $max, int $seconds, string $ref = null
 /** Called by api/index.php right before a password login creates its session (patched in by the installer). */
 function sec_login_gate(array $u, array $in): void {
     sec_tables();
+    if (!sec_account_ok($u)) fail('account_expired', 401);
     if (!mfa_on($u['id'])) return;
     $otp = trim((string)($in['otp'] ?? ''));
     if ($otp === '') fail('mfa_required', 401);
@@ -250,10 +251,52 @@ function sec_login_gate(array $u, array $in): void {
 
 /** sign a user in after SSO: same session rules as the password login */
 function sec_open_session(array $u, string $via): array {
+    if (!sec_account_ok($u)) fail('account_expired', 401);
     q('UPDATE users SET last_login=?, failed=0 WHERE id=?', [now(), $u['id']]);
     q('DELETE FROM sessions WHERE expires_at<?', [now()]);
     Ctx::$user = $u; $sess = create_session($u);
     Ctx::$company = (string)val('SELECT company_id FROM sessions WHERE token_hash=?', [hash('sha256', $sess['token'])]);
     audit('login', 'user', $u['id'], ['via' => $via]);
+    $m = sec_member($u['id']); $root = $m && $m['kind'] === 'member' ? sec_member((string)$m['parent_id']) : $m;
+    if ($root && !empty($root['account_expires']) && $root['account_expires'] < $sess['expires_at']) { $sess['expires_at'] = $root['account_expires']; q('UPDATE sessions SET expires_at=? WHERE token_hash=?', [$sess['expires_at'], hash('sha256', $sess['token'])]); }
     return $sess;
+}
+
+/* ================= accounts, activation codes, roles (1.1) ================= */
+const SEC_ROLE_ADMIN = 'k_admin', SEC_ROLE_CASHIER = 'k_cashier', SEC_ROLE_TENANT = 'k_tenant';
+function sec_tables2(): void {
+    static $d = false; if ($d) return; $d = true;
+    if (val("SELECT v FROM meta WHERE k='sec:schema2'") === '1') return;
+    q('CREATE TABLE IF NOT EXISTS sec_codes (id VARCHAR(32) PRIMARY KEY, code_hash VARCHAR(64) NOT NULL UNIQUE, hint VARCHAR(16), label VARCHAR(191), days INT NOT NULL DEFAULT 7, max_uses INT NOT NULL DEFAULT 1, uses INT NOT NULL DEFAULT 0, demo INT NOT NULL DEFAULT 1, revoked INT NOT NULL DEFAULT 0, valid_until VARCHAR(32), created_by VARCHAR(64), created_at VARCHAR(32))');
+    q('CREATE TABLE IF NOT EXISTS sec_members (user_id VARCHAR(64) PRIMARY KEY, parent_id VARCHAR(64), kind VARCHAR(16) NOT NULL, code_id VARCHAR(32), email VARCHAR(191), business VARCHAR(191), account_expires VARCHAR(32), created_at VARCHAR(32))');
+    ins('meta', ['k' => 'sec:schema2', 'v' => '1']);
+}
+function sec_all_perms(): array { return defined('PERMS') ? PERMS : []; }
+function sec_role_defs(): array {
+    $all = sec_all_perms();
+    return [
+        SEC_ROLE_ADMIN => ['name' => 'بەڕێوەبەر · Admin', 'perms' => array_values(array_diff($all, ['admin.roles', 'admin.backup'])), 'max_discount' => 50],
+        SEC_ROLE_CASHIER => ['name' => 'کاشێر · Cashier', 'perms' => array_values(array_intersect($all, ['dashboard.view', 'pos.sell', 'pos.discount', 'pos.return', 'pos.credit', 'sales.view', 'sales.create', 'customers.view', 'customers.edit', 'inventory.view', 'cash.view'])), 'max_discount' => 5],
+        // a trial / customer business owner: everything inside their own business, nothing that reaches other businesses
+        SEC_ROLE_TENANT => ['name' => 'خاوەنی کار · Business owner', 'perms' => array_values(array_diff($all, ['admin.users', 'admin.roles', 'admin.passes', 'admin.backup'])), 'max_discount' => 100],
+    ];
+}
+function sec_member(string $uid): ?array { sec_tables2(); return one('SELECT * FROM sec_members WHERE user_id=?', [$uid]); }
+/** false when a trial / team account has run out of time (the account is then switched off) */
+function sec_account_ok(array $u): bool {
+    $m = sec_member($u['id']);
+    if (!$m) return true;
+    $root = $m['kind'] === 'member' && $m['parent_id'] ? (sec_member($m['parent_id']) ?: $m) : $m;
+    if ($m['kind'] === 'member' && $m['parent_id'] && !val('SELECT active FROM users WHERE id=?', [$m['parent_id']])) return false; // business owner switched off
+    if (!empty($root['account_expires']) && $root['account_expires'] < now()) { q('DELETE FROM sessions WHERE user_id=?', [$u['id']]); return false; }
+    return true;
+}
+function sec_code_norm(string $c): string { return strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $c)); }
+function sec_new_code(): string { $a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; $c = ''; for ($i = 0; $i < 12; $i++) $c .= $a[random_int(0, strlen($a) - 1)]; return 'KAYA-' . substr($c, 0, 4) . '-' . substr($c, 4, 4) . '-' . substr($c, 8); }
+
+/** staff admins can never edit, demote or switch off the Super Admin */
+function sec_user_save_gate(array $in): void {
+    $id = (string)(((array)($in['data'] ?? []))['id'] ?? '');
+    if ($id !== '' && !in_array('*', Ctx::$perms, true) && val('SELECT role_id FROM users WHERE id=?', [$id]) === 'owner') fail('permission_denied', 403);
+    if (sec_member(Ctx::$user['id'])) fail('permission_denied', 403); // customer businesses manage their team in the Security Center
 }

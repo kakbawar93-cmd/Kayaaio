@@ -9,7 +9,9 @@ const ERR = {
   identity_taken: 'ئەم هەژمارە پێشتر بە بەکارهێنەرێکی تر بەستراوە', provider_off: 'ئەم ڕێگایە هێشتا چالاک نەکراوە',
   permission_denied: 'دەسەڵاتت نییە', session_expired: 'کاتی چوونەژوورەوە تەواو بوو', session_invalid: 'دووبارە بچۆ ژوورەوە',
   network: 'ئینتەرنێت نییە', mfa_already_on: 'پێشتر چالاک کراوە', sso_exchange_failed: 'پەیوەندی بە دابینکەرەوە سەرکەوتوو نەبوو',
-  cancelled: 'هەڵوەشێنرایەوە', not_linked: 'ئەم هەژمارە بە هیچ بەکارهێنەرێک نەبەستراوە'
+  cancelled: 'هەڵوەشێنرایەوە', not_linked: 'ئەم هەژمارە بە هیچ بەکارهێنەرێک نەبەستراوە',
+  username_taken: 'ئەم ناوی بەکارهێنەرە پێشتر هەیە', username_invalid: 'ناوی بەکارهێنەر: ٣-٣٢ پیتی ئینگلیزی/ژمارە', password_too_short: 'وشەی نهێنی کورتە (لانیکەم ١٠)',
+  password_needs_mix: 'وشەی نهێنی پیت و ژمارە تێدا بێت', password_common: 'وشەی نهێنی زۆر ئاسانە', account_expired: 'ماوەی هەژمار تەواو بووە'
 };
 const errText = e => ERR[(e && (e.code || e.message)) || ''] || ((e && (e.code || e.message)) || 'هەڵە').replaceAll('_', ' ');
 
@@ -49,6 +51,10 @@ async function load() {
 
 function render() {
   const m = ME; const out = [];
+  const plan = m.member && m.member.kind === 'tenant' ? m.member : null;
+  out.push(`<div class="card"><div class="row"><div class="grow"><b style="font-size:18px">${esc(m.user.name)}</b><br><small style="color:var(--mut)">${esc(m.user.username)} · ${esc(m.role_name || m.user.role_id)}</small></div>
+    ${m.owner ? '<span class="pill">👑 Super Admin</span>' : ''}${plan ? `<span class="pill ${plan.account_expires ? 'off' : ''}">${plan.account_expires ? '⏳ تا ' + esc(ago(plan.account_expires)) : '∞ هەمیشەیی'}</span>` : ''}</div>
+    ${plan ? `<p class="d" style="margin:10px 0 0">کاری خۆت: <b>${esc(plan.business)}</b> — هەموو شتێک لە ناو کارەکەی خۆت بەکاربهێنە (فرۆشتن، کۆگا، حساب، ڕاپۆرت…). داتای نموونەش (Demo) جیاوازە و دەتوانیت لە سیستەمدا لە نێوانیاندا بگۆڕیت.</p>` : ''}</div>`);
   if (m.owner && !m.installed) out.push(`<div class="card" style="border-color:#e11d2e"><h2>⚡ نوێکردنەوەی پاراستن <span class="en">Install</span></h2>
     <p class="d">یەک جار دایبگرە: دوو-هەنگاوی (2FA) بۆ چوونەژوورەوە، دوگمەکانی Google/Facebook/Apple لە پەڕەی چوونەژوورەوە، سەردێڕی پاراستنی وێبگەڕ، و پەڕەکانی تایبەتمەندی و مەرجەکان. پێش گۆڕین کۆپییەکی پاشەکەوت دروست دەکرێت.</p>
     <button class="btn pri" id="install">دامەزراندنی نوێکردنەوە</button></div>`);
@@ -76,9 +82,64 @@ function render() {
     <div class="list">${m.sessions.map(s => `<div class="item"><div class="grow"><b>${esc(device(s.ua))} ${s.current ? '<span class="pill me">ئەم ئامێرە</span>' : ''}</b>
       <small>${esc(s.ip)} · ${esc(ago(s.last_seen))}</small></div>${s.current ? '' : `<button class="btn sm ghost bad" data-end="${esc(s.id)}">دەرکردن</button>`}</div>`).join('')}</div>
     ${m.sessions.length > 1 ? '<div class="row" style="margin-top:10px"><button class="btn bad" data-end="others">دەرکردنی هەموو ئامێرەکانی تر</button></div>' : ''}</div>`);
-  if (m.owner) out.push(providerCard());
+  if (plan) out.push(teamCard());
+  if (m.owner) out.push(codesCard(), accountsCard(), providerCard());
   $('#root').innerHTML = out.join('');
   wire();
+}
+
+function teamCard() {
+  return `<div class="card"><h2>👥 تیمەکەم <span class="en">My team</span></h2>
+  <p class="d">کارمەند زیاد بکە بۆ کارەکەت: <b>بەڕێوەبەر</b> هەموو شتێک دەکات، <b>کاشێر</b> تەنها فرۆشتن و کڕیار و بینینی کۆگا. هەموویان تەنها کارەکەی تۆ دەبینن.</p>
+  <div class="list" id="team"><p class="d">…</p></div>
+  <details style="margin-top:10px"><summary>➕ زیادکردنی کارمەند</summary>
+    <label class="f"><span>ناو</span><input id="tn"></label>
+    <label class="f"><span>ناوی بەکارهێنەر (ئینگلیزی)</span><input id="tu" class="ltr" autocapitalize="off" placeholder="ali.cashier"></label>
+    <label class="f"><span>وشەی نهێنی (لانیکەم ١٠، پیت + ژمارە)</span><input id="tp" class="ltr" type="text" autocomplete="new-password"></label>
+    <div class="row"><label class="sw"><input type="radio" name="tr" value="k_cashier" checked> کاشێر · Cashier</label><label class="sw"><input type="radio" name="tr" value="k_tenant"> بەڕێوەبەر · Admin</label></div>
+    <button class="btn pri" id="tadd">زیادکردن</button></details></div>`;
+}
+function codesCard() {
+  return `<div class="card" style="border-color:#7a5b0c"><h2>🎟 کۆدی چالاککردن <span class="en">Activation codes</span></h2>
+  <p class="d">کەسێک بە Google دەچێتە ژوورەوە، کۆدەکە دەنووسێت و کاری تایبەتی خۆی (+ داتای نموونە) بۆ دروست دەبێت — بە تەواوی جیا لە کارەکەی تۆ. کۆد تەنها یەک جار نیشان دەدرێت.</p>
+  <div class="row">
+    <label class="f" style="flex:1;min-width:140px"><span>ناونیشان (بۆ نموونە ناوی کڕیار)</span><input id="cl" placeholder="Demo · Ali Market"></label>
+    <label class="f" style="width:120px"><span>ماوە</span><select id="cd" style="width:100%;font:inherit;color:var(--tx);background:#0f0809;border:1px solid var(--line);border-radius:12px;padding:10px">
+      <option value="1">١ ڕۆژ</option><option value="3">٣ ڕۆژ</option><option value="7" selected>٧ ڕۆژ</option><option value="30">٣٠ ڕۆژ</option><option value="90">٣ مانگ</option><option value="365">١ ساڵ</option><option value="0">هەمیشەیی</option></select></label>
+    <label class="f" style="width:90px"><span>جار</span><input id="cu" type="number" min="1" max="500" value="1"></label>
+    <label class="f" style="width:90px"><span>ژمارە</span><input id="cn" type="number" min="1" max="20" value="1"></label></div>
+  <label class="sw"><input type="checkbox" id="cdemo" checked> داتای نموونە (Demo) دروست بکە</label>
+  <button class="btn pri" id="cgen">دروستکردنی کۆد</button><div id="cnew"></div>
+  <div class="list" id="codes" style="margin-top:12px"></div></div>`;
+}
+function accountsCard() {
+  return `<div class="card"><h2>🏪 هەژمارەکانی کڕیار <span class="en">Customer accounts</span></h2>
+  <p class="d">هەموو ئەو کەسانەی بە کۆد چالاک کراون. دەتوانیت ماوەیان درێژ بکەیتەوە، هەمیشەیی بکەیت، یان ڕایبگریت.</p><div class="list" id="accts"><p class="d">…</p></div></div>`;
+}
+const DAYS = d => +d === 0 ? 'هەمیشەیی' : d + ' ڕۆژ';
+async function loadOwnerLists() {
+  try {
+    const codes = await api('codes_list');
+    $('#codes').innerHTML = codes.length ? codes.map(c => `<div class="item"><div class="grow"><b>…${esc(c.hint)} · ${esc(c.label || '—')}</b><small>${DAYS(c.days)} · ${c.uses}/${c.max_uses} · ${+c.demo ? 'Demo ✓' : 'بێ Demo'} · ${esc(ago(c.created_at))}</small></div>
+      ${+c.revoked ? '<span class="pill off">REVOKED</span>' : (+c.uses >= +c.max_uses ? '<span class="pill me">USED</span>' : `<button class="btn sm ghost bad" data-crev="${esc(c.id)}">هەڵوەشاندنەوە</button>`)}</div>`).join('') : '<p class="d">هیچ کۆدێک نییە.</p>';
+    const ac = await api('accounts_list');
+    $('#accts').innerHTML = ac.length ? ac.map(a => { const exp = a.account_expires && a.account_expires < new Date().toISOString().replace('T', ' ').slice(0, 19);
+      return `<div class="item" style="flex-wrap:wrap"><div class="grow"><b>${esc(a.business)} ${+a.active ? '' : '<span class="pill off">OFF</span>'}${exp ? '<span class="pill off">EXPIRED</span>' : ''}</b>
+      <small>${esc(a.email || a.username)} · ${a.account_expires ? 'تا ' + esc(ago(a.account_expires)) : '∞'} · 👥 ${a.team} · ${esc(ago(a.created_at))}</small></div>
+      <div class="row"><button class="btn sm" data-acc="extend" data-id="${esc(a.user_id)}">+٣٠ ڕۆژ</button><button class="btn sm" data-acc="permanent" data-id="${esc(a.user_id)}">∞</button>
+      ${+a.active ? `<button class="btn sm ghost bad" data-acc="disable" data-id="${esc(a.user_id)}">ڕاگرتن</button>` : `<button class="btn sm" data-acc="enable" data-id="${esc(a.user_id)}">چالاککردن</button>`}</div></div>`; }).join('') : '<p class="d">هێشتا کەس نییە.</p>';
+    document.querySelectorAll('[data-crev]').forEach(b => b.onclick = async () => { if (!confirm('ئەم کۆدە هەڵبوەشێنرێتەوە؟')) return; await api('code_revoke', { id: b.dataset.crev }); loadOwnerLists(); });
+    document.querySelectorAll('[data-acc]').forEach(b => b.onclick = async () => { if (b.dataset.acc === 'disable' && !confirm('ئەم هەژمارە و تیمەکەی ڕابگیرێن؟')) return;
+      try { await api('account_update', { id: b.dataset.id, action: b.dataset.acc, days: 30 }); flash('✓'); loadOwnerLists(); } catch (e) { flash(errText(e), 'bad'); } });
+  } catch (e) { flash(errText(e), 'bad'); }
+}
+async function loadTeam() {
+  try {
+    const t = await api('team_list');
+    $('#team').innerHTML = t.length ? t.map(u => `<div class="item"><div class="grow"><b>${esc(u.name)} ${+u.active ? '' : '<span class="pill off">OFF</span>'}</b><small>${esc(u.username)} · ${u.role_id === 'k_cashier' ? 'کاشێر' : 'بەڕێوەبەر'}</small></div>
+      <button class="btn sm ghost ${+u.active ? 'bad' : ''}" data-tog="${esc(u.id)}" data-a="${+u.active ? 0 : 1}" data-r="${esc(u.role_id)}" data-n="${esc(u.name)}">${+u.active ? 'ڕاگرتن' : 'چالاککردن'}</button></div>`).join('') : '<p class="d">هێشتا کارمەند نییە.</p>';
+    document.querySelectorAll('[data-tog]').forEach(b => b.onclick = async () => { try { await api('team_save', { id: b.dataset.tog, active: +b.dataset.a, role: b.dataset.r, name: b.dataset.n }); loadTeam(); } catch (e) { flash(errText(e), 'bad'); } });
+  } catch (e) { flash(errText(e), 'bad'); }
 }
 
 function providerCard() {
@@ -124,6 +185,20 @@ function wire() {
   on('#mfastart', mfaStart);
   on('#mfaoff', async b => { try { await api('mfa_disable', { password: $('#dpw').value, otp: $('#dotp').value }); flash('2FA ناچالاک کرا', 'info'); ME = await api('me'); render(); } catch (e) { flash(errText(e), 'bad'); } });
   on('#cfgload', cfgLoad);
+  on('#cgen', async b => { b.disabled = true;
+    try { const r = await api('code_create', { label: $('#cl').value, days: +$('#cd').value, max_uses: +$('#cu').value, count: +$('#cn').value, no_demo: !$('#cdemo').checked });
+      $('#cnew').innerHTML = `<div class="msg ok">✓ کۆدەکان — ئێستا کۆپییان بکە، دووبارە نیشان نادرێنەوە:</div><div class="codes">${r.codes.map(c => `<span>${esc(c)}</span>`).join('')}</div>
+        <div class="row" style="margin-top:8px"><button class="btn" id="ccp">کۆپیکردن</button><a class="btn" id="cwa" target="_blank" rel="noopener">ناردن بە واتسئاپ</a></div>`;
+      const txt = `کۆدی چالاککردنی Kaya POS & ERP 21:\n${r.codes.join('\n')}\n\n1) بڕۆ بۆ ${location.origin}\n2) کرتە لە «بەردەوامبە لەگەڵ Google» بکە\n3) کۆدەکە بنووسە`;
+      $('#ccp').onclick = () => navigator.clipboard?.writeText(txt).then(() => flash('کۆپی کرا'));
+      $('#cwa').href = 'https://wa.me/?text=' + encodeURIComponent(txt);
+      loadOwnerLists();
+    } catch (e) { flash(errText(e), 'bad'); } b.disabled = false; });
+  on('#tadd', async b => { const role = (document.querySelector('[name=tr]:checked') || {}).value;
+    try { await api('team_save', { name: $('#tn').value, username: $('#tu').value, password: $('#tp').value, role }); flash('✓ زیاد کرا — بە ناوی بەکارهێنەر و وشەی نهێنی دەچێتە ژوورەوە'); $('#tn').value = $('#tu').value = $('#tp').value = ''; loadTeam(); }
+    catch (e) { flash(errText(e), 'bad'); } });
+  if (ME.owner) loadOwnerLists();
+  if (ME.member && ME.member.kind === 'tenant') loadTeam();
 }
 
 async function mfaStart(b) {
