@@ -85,6 +85,7 @@ function providerCard() {
   const r = ME.redirects;
   return `<div class="card"><h2>⚙️ ڕێکخستنی چوونەژوورەوە بە تۆڕەکان <span class="en">Sign-in providers (owner)</span></h2>
   <p class="d">ئەم ناونیشانانە کۆپی بکە و لە Google Cloud / Meta / Apple دایبنێ. نهێنییەکان بە شێوەی شفرەکراو (AES-256) هەڵدەگیرێن و هەرگیز نیشان نادرێنەوە.</p>
+  <div class="list" style="margin-bottom:10px">${['google','facebook','apple'].map(p => { const m = (ME.status || {})[p] || []; return `<div class="item"><div class="prov ${p}">${ICON[p]}</div><div class="grow"><b>${NAMES[p]}</b><small>${m.length ? 'کەم ماوە / missing: ' + esc(m.join(', ')) : 'ئامادەیە · Ready'}</small></div><span class="pill ${m.length ? 'off' : ''}">${m.length ? 'OFF' : 'ON'}</span></div>`; }).join('')}</div>
   <div id="cfg"><button class="btn" id="cfgload">کردنەوەی ڕێکخستن</button></div>
   <template id="cfgtpl">
     <details open><summary><span class="prov">G</span>Google</summary>
@@ -165,7 +166,7 @@ async function cfgLoad() {
       const [p, f] = el.dataset.k.split('.'); body[p] = body[p] || {};
       if (el.type === 'checkbox') body[p][f] = el.checked; else if (el.value.trim() !== '' || !['password'].includes(el.type) && el.tagName !== 'TEXTAREA') body[p][f] = el.value.trim();
     });
-    try { await api('config_save', body); flash('✓ پاشەکەوت کرا'); ME = await api('me'); render(); } catch (e) { flash(errText(e), 'bad'); }
+    try { await api('config_save', body); ME = await api('me'); render(); const g = (ME.status || {}).google || []; flash(g.length ? '⚠ پاشەکەوت کرا، بەڵام Google هێشتا ناتەواوە: ' + g.join(', ') : '✓ پاشەکەوت کرا — Google ئامادەیە'); } catch (e) { flash(errText(e), 'bad'); }
   };
 }
 function wireCopy() { document.querySelectorAll('[data-copy]').forEach(el => el.onclick = () => navigator.clipboard?.writeText(el.textContent.trim()).then(() => flash('کۆپی کرا: ' + el.textContent.trim(), 'info'))); }

@@ -4,7 +4,7 @@
 // two-step verification (TOTP), encrypted secrets, device sessions. Loaded by api/index.php and /sec/api.php.
 declare(strict_types=1);
 
-const KAYA_SEC_VERSION = '1.0.1';
+const KAYA_SEC_VERSION = '1.0.2';
 
 /* ---------------- storage ---------------- */
 function sec_tables(): void {
@@ -115,6 +115,13 @@ function sso_ready(string $p): bool {
         'apple' => !empty($c['services_id']) && !empty($c['team_id']) && !empty($c['key_id']) && !empty($c['private_key']),
         default => false,
     };
+}
+/** what is missing for a provider (no secret values, only yes/no) */
+function sso_missing(string $p): array {
+    $c = sso_cfg()[$p] ?? []; $need = ['google' => ['client_id', 'client_secret'], 'facebook' => ['app_id', 'app_secret'], 'apple' => ['services_id', 'team_id', 'key_id', 'private_key']][$p] ?? [];
+    $m = empty($c['enabled']) ? ['enabled'] : [];
+    foreach ($need as $f) if (empty($c[$f])) $m[] = $f;
+    return $m;
 }
 function sso_redirect_uri(string $p): string { return sec_base() . '/sec/oauth/' . $p . '.php'; }
 

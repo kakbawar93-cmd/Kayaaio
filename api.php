@@ -41,7 +41,7 @@ try {
             jout(['providers' => $o, 'version' => KAYA_SEC_VERSION]);
 
         case 'start': // begin social sign-in (login) — browser navigation
-            if (!in_array($p, SEC_PROVIDERS, true) || !sso_ready($p)) back('err=provider_off');
+            if (!in_array($p, SEC_PROVIDERS, true) || !sso_ready($p)) back('err=provider_off&why=' . rawurlencode($p . ':' . implode(',', in_array($p, SEC_PROVIDERS, true) ? sso_missing($p) : ['unknown'])));
             if (sec_too_many('sso_start', 30, 600)) back('err=too_many_attempts');
             sso_begin($p, null);
 
@@ -90,7 +90,8 @@ try {
                 'mfa' => ['enabled' => $mr && (int)$mr['enabled'] === 1, 'backup_left' => $mr ? count(jdec($mr['backup'])) : 0],
                 'sessions' => $sess, 'installed' => sec_installed(), 'version' => KAYA_SEC_VERSION,
                 'redirects' => array_combine(SEC_PROVIDERS, array_map('sso_redirect_uri', SEC_PROVIDERS)),
-                'fb_delete_url' => sec_base() . '/sec/api.php?a=fb_delete']);
+                'fb_delete_url' => sec_base() . '/sec/api.php?a=fb_delete',
+                'status' => sec_is_owner() ? array_combine(SEC_PROVIDERS, array_map('sso_missing', SEC_PROVIDERS)) : null]);
 
         case 'link_start': // connect Google / Facebook / Apple to the signed-in account
             same_origin_post(); authenticate();
@@ -200,7 +201,7 @@ function sso_begin(string $p, ?string $linkUser, bool $returnUrl = false) {
 }
 
 function sso_callback(string $p, array $in): void {
-    if (!in_array($p, SEC_PROVIDERS, true) || !sso_ready($p)) back('err=provider_off');
+    if (!in_array($p, SEC_PROVIDERS, true) || !sso_ready($p)) back('err=provider_off&why=' . rawurlencode($p . ':' . implode(',', in_array($p, SEC_PROVIDERS, true) ? sso_missing($p) : ['unknown'])));
     $src = $p === 'apple' ? $_POST : $_GET;
     if (!empty($src['error'])) back('err=' . ($src['error'] === 'access_denied' || $src['error'] === 'user_cancelled_authorize' ? 'cancelled' : 'provider_error'));
     $st = sec_tok_take('s:' . hash('sha256', (string)($src['state'] ?? '')));

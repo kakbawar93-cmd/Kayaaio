@@ -36,5 +36,6 @@ if (h.get('h')) {
     catch (e) { $('#e').innerHTML = `<div class="msg bad">${esc(msg(e))}</div>`; if (e === 'sso_code_invalid') setTimeout(() => buttons(), 1500); }
   };
 } else {
-  buttons(h.get('err') ? `<div class="msg bad">${esc(msg(h.get('err')))}</div>` : '');
+  const why = h.get('why') ? `<br><small style="direction:ltr;display:block;opacity:.8">${esc(h.get('why'))}</small>` : '';
+  buttons(h.get('err') ? `<div class="msg bad">${esc(msg(h.get('err')))}${why}</div>` : '');
 }
