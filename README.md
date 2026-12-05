@@ -141,6 +141,13 @@ Change them in **Admin → Roles** (permission matrix and max discount %).
 
 **21.1.1** — self-hosted fonts (no Google requests, fully offline), owner can **reset the demo company** (Admin → Companies) between client demos, exact IQD amount in the pay screen, gold items priced from the daily rate in the invoice editor, expired sessions cleaned on login, a revoked pass now shows the "access ended" screen.
 
+### 21.9.0 — Shova 4.0 upgrades for every edition
+- **Print Studio 2** (`kaya-print.js` + `kaya-doc.js`): data-bound documents with 14 themes (invoice, cash / credit invoice, official / government, delivery note, handover, proforma, quotation, payment voucher), letterhead pages, multi-page A4 / A5 / A3 / Letter, thermal 58 / 80 / 100 mm, USD total on every IQD document, reprint and batch print from the stored document.
+- **Printer Center** (`#/printers`, `kaya-printers.js` + `kaya-agent.js`): the Windows **Kaya Print Agent** (`kaya-print-agent.zip`) for silent PDF and ESC/POS printing (cut + cash drawer), printers per computer, automatic printer per document type, batch printing, print history and reprint. The agent works for every *.kayapc.org site.
+- **Live dollar rate** (`kaya-fx.js` + `api/kaya-fx.php`): Kurdistan market rate for $100 in the top bar, one-tap or automatic update, "≈ $" next to dinar amounts, and a guard against dollar rates typed per $100 or with a digit too many or too few.
+- **QA fixes from Shova 4.0**: drawn icons for symbols some fonts lack (⎙ ⤓ ✎ ✕ ☰ …) with names for screen readers, minus signs kept on the left in right-to-left screens, wide tables scroll instead of cutting columns, toasts above the phone bottom bar.
+- Shova keeps its own copies of these modules; the AIO ones stay idle there.
+
 ### 21.8.1 — shared polish and Print Studio for every edition
 Moved here from Kaya Barg so AIO and every edition built from it (Shova, Barg, Gold, Pharmacy …) get them:
 - **Arabic / English for Kurdish-only labels** in the Kaya Pro, print and pay screens (`assets/js/kaya-fix.js` + `kaya-i18n-data.js`, about 880 phrases). In English "،" becomes ",". Editions add words with `window.kayaFix.add()` and hide routes they do not use with `window.kayaFix.hide()`.

@@ -1,22 +1,26 @@
-/*! Kaya POS & ERP 21.8.1 · Print Studio (from Shova 3.7) — custom header/footer, logo, letterhead, terms, live designer and print preview for every printout, in every edition. Editions set their own defaults with window.kayaPrintDefaults = { def, sample, slogan, powered }. © KayaPC Team · www.kayapc.org */
-import { S, api, esc, money, num, toast, fail, can, modal, today, printHtml, waPhone, base } from "./core.js";
+/*! Kaya POS & ERP 21.9 · Print Studio + document engine + printer center (from Shova 4.0) — custom header/footer, logo, letterhead, 14 themes, live preview and silent printing for every printout, in every edition.
+    Editions set their defaults with window.kayaPrintDefaults = { def, sample, sample_more, slogan, powered, powered_short, ph_name2, ph_ig }. © KayaPC Team · www.kayapc.org */
+import { S, api, esc, money, num, toast, fail, can, modal, today, printHtml, waPhone, base, barcodeSVG } from "./core.js";
+import { THEMES, themeOf, renderDoc, renderReceipt, footer as docFooter, kindsFor, defaultKind, KIND_TITLES, VOUCHER } from "./kaya-doc.js";
+import { prn, ruleFor, agentPrint, agentStatus, agentErr, logPrint, recentlyPrinted, KINDS } from "./kaya-agent.js";
 
 let QR = null;
 import("./kx-qr.js").then(m => { QR = m.default || m.qrcode || null; }).catch(() => {});
 
 /* ======================= settings ======================= */
 export const DEF = {
-  v: 1, preset: "classic",
-  accent: "", font: 100, margin: 10,
+  v: 2, preset: "classic", theme: "corporate", accent: "", accent2: "", font: 100, margin: 10, title_en: true,
+  reg_no: "", tax_no: "", cols: { code: "auto", unit: true, disc: "auto" },
+  lh_on: false, lh_image: "", lh_top: 45, lh_bottom: 30,
   // header
-  h_layout: "split", logo: "", logo_size: 78, logo_round: false, h_image: "", h_contacts: true,
+  h_layout: "split", logo: "", logo_size: 66, logo_round: false, h_image: "", h_contacts: true,
   name: "", name2: "", slogan: "", lines: "", phones: "", address: "", email: "", website: "",
   // footer
   f_layout: "bar", f_thanks: "", f_terms: "", bank: "", wa: "", ig: "", fb: "", tt: "", f_image: "",
   qr: "wa", qr_text: "", sign: true, sign_labels: "ئامادەکەر · وەرگر · واژۆ و مۆری دوکان", stamp: "", powered: true,
   // documents
   titles: { sale: "پسوولەی فرۆشتن", sale_return: "پسوولەی گەڕاندنەوە", quote: "نرخنامە", order: "داواکاری کڕیار", purchase: "پسوولەی کڕین", purchase_return: "گەڕاندنەوەی کڕین", po: "داواکاری کڕین لە دابینکەر", payment_in: "پسوولەی وەرگرتنی پارە", payment_out: "پسوولەی پارەدان", expense: "پسوولەی خەرجی" },
-  show_balance: true, show_words: true, show_phone: true, show_cashier: true, show_time: true, show_barcode: true, page_no: true,
+  show_balance: true, show_words: true, show_usd: true, show_phone: true, show_cashier: true, show_time: true, show_barcode: true, page_no: true,
   watermark: "status", copy_labels: "کۆپی کڕیار · کۆپی دوکان",
   // thermal receipt
   r_style: "center", r_font: 100, r_logo: true, r_qr: true, r_barcode: true, r_margin: 2,
@@ -34,7 +38,6 @@ export function cfg(over) {
   const p = { ...DEF, ...ed, ...raw(), ...(over || {}) };
   p.titles = { ...DEF.titles, ...(ed.titles || {}), ...(raw().titles || {}), ...((over && over.titles) || {}) };
   const st = (S.boot && S.boot.settings) || {};
-  p.accent = p.accent || st.brand_color || "#b87333";
   // empty fields fall back to the shop's main settings — nothing has to be typed twice
   p._name = p.name || coName();
   p._logo = p.logo || st.logo || "";
@@ -118,6 +121,7 @@ async function context(html, c) {
   const jobs = [];
   if (pid && c.show_balance && CUST.has(doc.type) && can("customers.view"))
     jobs.push(withTimeout(api("report", { name: "statement", party_id: pid }), 3000).then(r => { ctx.bal = +r.balance || 0; }).catch(() => {}));
+  if (pid) jobs.push(withTimeout(api("get", { id: pid }), 2500).then(r => { ctx.party = r || {}; }).catch(() => {}));
   if (pid && c.qr === "statement" && window.kayaPlus && window.kayaPlus.statementLink)
     jobs.push(withTimeout(window.kayaPlus.statementLink(pid, 90), 3000).then(u => { ctx.link = u; }).catch(() => {}));
   await Promise.all(jobs);
@@ -287,12 +291,22 @@ function transformR(rc, c, ctx) {
   if (foot) foot.outerHTML = footR(c, ctx, bc); else rc.insertAdjacentHTML("beforeend", footR(c, ctx, ""));
   rc.style.fontSize = (+c.r_font || 100) + "%";
 }
-export function fmtOf(cls) { return /receipt-mode/.test(cls) ? (/w58/.test(cls) ? "r58" : "r80") : /a5-mode/.test(cls) ? "a5" : "a4"; }
+export function fmtOf(cls) { const r = /receipt-mode\s+w(\d+)/.exec(cls); return r ? "r" + r[1] : (/(a5|a3|letter)-mode/.exec(cls) || [, "a4"])[1]; }
 const clsOf = (fmt, dark) => (fmt.startsWith("r") ? "receipt-mode w" + fmt.slice(1) : fmt + "-mode a4-mode") + (dark ? " ink-dark" : "");
-function pageCss(fmt, c, land) {
-  const m = fmt.startsWith("r") ? `${+c.r_margin || 0}mm` : `${+c.margin || 10}mm`;
-  let s = fmt === "r58" ? `@page{size:58mm auto;margin:${m}}` : fmt === "r80" ? `@page{size:80mm auto;margin:${m}}` : `@page{size:${fmt === "a5" ? "A5" : "A4"} ${land ? "landscape" : "portrait"};margin:${m}}`;
-  if (!fmt.startsWith("r") && c.page_no) s += `@page{@bottom-center{content:counter(page) " / " counter(pages);font-size:8pt;color:#777}}`;
+function pageH(fmt, c) { const h = { a4: 297, a5: 210, a3: 420, letter: 279 }[fmt] || 297; return c.lh_on && c.lh_image ? `${h - 1}mm` : `${h - 2 * (+c.margin || 10) - 2}mm`; }
+const STATUS_CHIP = { paid: ["✓ پارەدراوە", "good"], unpaid: ["قەرز", "bad"], partial: ["بەشێکی دراوە", "warn"], void: ["هەڵوەشاوە", "bad"], open: ["کراوە", "info"], closed: ["داخراو", "info"], converted: ["گۆڕدرا", "info"] };
+function docOpts(d, c, ctx, st, R) {
+  const th = themeOf(c.theme), s = STATUS_CHIP[d.status];
+  if (R) return { kind: st.kind, head: headR(c), foot: footR(c, ctx, c.r_barcode ? barcodeSVG(d.number, 34) : ""), words: wordsBox(c, ctx, true), balance: balRows(ctx, true) };
+  const qr = qrFor(c, ctx);
+  return { kind: st.kind || defaultKind(d), official: st.official, off: st.off || {}, words: amountWords, balance: balRows(ctx), qr,
+    status: s && ["sale", "purchase", "sale_return", "quote", "order", "po"].includes(d.type) ? `<div class="sd-st sd-st-${s[1]}">${s[0]}</div>` : "",
+    bc: barcodeSVG(d.number, 30), foot: docFooter(c, th, th.head === "sidebar" ? "" : qr, socials(c)), wm: watermark(c, ctx) };
+}
+function pageCss(fmt, c, land, lh) {
+  const m = lh ? "0" : fmt.startsWith("r") ? `${+c.r_margin || 0}mm` : `${+c.margin || 10}mm`;
+  let s = fmt.startsWith("r") ? `@page{size:${fmt.slice(1)}mm auto;margin:${m}}` : `@page{size:${{ a5: "A5", a3: "A3", letter: "letter" }[fmt] || "A4"} ${land ? "landscape" : "portrait"};margin:${m}}`;
+  if (!fmt.startsWith("r") && c.page_no && !lh) s += `@page{@bottom-center{content:counter(page) " / " counter(pages);font-size:8pt;color:#777}}`;
   return s;
 }
 /** job = original #print-area html/class/page; returns the branded html for the chosen paper */
@@ -307,23 +321,27 @@ export function build(job, ctx, c, st) {
   const out = [];
   for (let i = 0; i < n; i++) {
     const cp = first.cloneNode(true);
-    const rc = cp.querySelector(".rcpt");
-    if (rc) transformR(rc, c, ctx);
+    const rc = cp.querySelector(".rcpt"), d = ctx.doc;
+    if (d && (d.data && (d.data.lines || []).length || VOUCHER.has(d.type)) && !job.raw) {
+      const o = docOpts(d, c, ctx, st, st.fmt.startsWith("r"));
+      cp.innerHTML = st.fmt.startsWith("r") ? renderReceipt(d, c, ctx, o) : renderDoc(d, c, ctx, o);
+      if (!st.fmt.startsWith("r")) { const sd = cp.querySelector(".sd"); if (sd) sd.style.setProperty("--ph", pageH(st.fmt, c)); }
+    } else if (rc) transformR(rc, c, ctx);
     else {
       let a = cp.querySelector(".a4");
       if (!a) { cp.innerHTML = `<div class="a4 sp-rep">${cp.innerHTML}</div>`; a = cp.firstElementChild; }
       transformA4(a, c, ctx); a.classList.add("sp-doc"); a.style.fontSize = (+c.font || 100) + "%";
     }
     const lab = n > 1 && labels[i] ? `<div class="sp-copy">${esc(labels[i])}</div>` : "";
-    out.push(`<div class="print-copy sp-copy-wrap${i ? " pb" : ""}" style="--sp-ac:${esc(c.accent || DEF.accent)}">${lab}${cp.innerHTML}</div>`);
+    out.push(`<div class="print-copy sp-copy-wrap${i ? " pb" : ""}" style="--sp-ac:${esc(c.accent || themeOf(c.theme).a)}">${lab}${cp.innerHTML}</div>`);
   }
   const land = /landscape/.test(job.page || "");
-  return { html: out.join(""), cls: clsOf(st.fmt, /ink-dark/.test(job.cls)), page: pageCss(st.fmt, c, land), copies: out };
+  return { html: out.join(""), cls: clsOf(st.fmt, /ink-dark/.test(job.cls)), page: pageCss(st.fmt, c, land, !!(ctx.doc && c.lh_on && c.lh_image && !st.fmt.startsWith("r"))), copies: out };
 }
 
 /* ======================= printing + preview ======================= */
 const _print = window.print.bind(window);
-function realPrint(res) {
+function browserPrint(res) {
   const area = document.getElementById("print-area");
   let pg = document.getElementById("print-page");
   if (!pg) { pg = document.createElement("style"); pg.id = "print-page"; document.head.appendChild(pg); }
@@ -335,44 +353,124 @@ function realPrint(res) {
     try { _print(); } finally { window.addEventListener("afterprint", done, { once: true }); setTimeout(done, 2000); }
   }, 60));
 }
+/** rule key for the automatic printer assignment */
+function jobKey(ctx, st) {
+  const d = ctx.doc;
+  if (!d) return st.fmt.startsWith("r") ? "sale_r" : "report";
+  if (st.fmt.startsWith("r") && d.type === "sale") return "sale_r";
+  if (["delivery", "handover"].includes(st.kind)) return "delivery";
+  if (["purchase", "po", "purchase_return"].includes(d.type)) return "purchase";
+  if (["payment_out", "expense", "cash_out"].includes(d.type)) return "payment_out";
+  return d.type;
+}
+/** print through the chosen printer: Kaya Print Agent (silent) when set up, otherwise the browser dialog */
+async function sendJob(res, ctx, st, prof) {
+  const d = ctx.doc || {}, meta = { id: d.id || "", number: st.batch ? st.batch : d.number || "", type: d.type || "report", kind: st.kind || "", fmt: st.fmt, copies: 1, drawer: st.drawer };
+  if (prof && prof.mode !== "dialog") {
+    try {
+      await agentPrint(res, st.fmt, prof, meta);
+      logPrint({ ...meta, printer: prof.label || prof.name, copies: (+prof.copies || 1) * res.copies.length, status: "ok", user: (S.boot.user || {}).name, theme: cfg().theme });
+      toast(`⎙ نێردرا بۆ ${prof.label || prof.name}`, "good");
+      return;
+    } catch (e) {
+      logPrint({ ...meta, printer: prof.label || prof.name, status: "fail", error: agentErr(e), user: (S.boot.user || {}).name });
+      toast("⚠ " + agentErr(e) + " — پەنجەرەی چاپی وێبگەڕ دەکرێتەوە", "warn");
+    }
+  }
+  logPrint({ ...meta, printer: "🖥 وێبگەڕ", copies: res.copies.length, status: "ok", user: (S.boot.user || {}).name, theme: cfg().theme });
+  browserPrint(res);
+}
 window.print = () => {
   const area = document.getElementById("print-area");
   if (window.shovaPrint && window.shovaPrint !== window.kayaPrint) return _print(); // an edition with its own print studio
   if (!area || !document.body.classList.contains("printing") || area.dataset.sp === "skip") return _print();
   const job = { html: area.innerHTML, cls: area.className, page: (document.getElementById("print-page") || {}).textContent || "" };
-  // barcode labels, gift cards and kitchen tickets keep their exact layout
-  if (/class="[^"]*\b(labels-sheet|lbl|gcard|kot|no-brand)\b/.test(job.html)) return _print();
+  // barcode labels, gift cards and kitchen tickets keep their exact layout (but may go to the label printer)
+  const isLabel = /class="[^"]*\b(labels-sheet|lbl|gcard|kot|no-brand)\b/.test(job.html);
   const c = cfg(), isPos = /^#\/pos/.test(location.hash);
+  if (isLabel) {
+    const prof = ruleFor("label");
+    if (!prof || prof.mode === "dialog") return _print();
+    return sendJob({ html: job.html, cls: job.cls, page: job.page, copies: [job.html] }, {}, { fmt: prof.kind }, prof);
+  }
   const want = c.preview === "always" || (c.preview === "docs" && !isPos);
   context(job.html, c).catch(() => ({})).then(ctx => {
-    const st = { fmt: fmtOf(job.cls), copies: Math.max(1, (job.html.match(/class="print-copy/g) || []).length) };
-    if (!want) return realPrint(build(job, ctx || {}, c, st));
-    preview(job, ctx || {}, st);
+    ctx = ctx || {};
+    const st = { fmt: fmtOf(job.cls), copies: Math.max(1, (job.html.match(/class="print-copy/g) || []).length), kind: ctx.doc ? defaultKind(ctx.doc) : "", drawer: isPos };
+    const off = ctx.doc && offLoad(ctx.doc.number); if (off) { st.off = off; st.official = !!off._on; }
+    if (!want) {
+      const prof = ruleFor(jobKey(ctx, st), st.fmt);
+      if (prof && /^r/.test(prof.kind || "") !== st.fmt.startsWith("r") && !st.fmt.startsWith("r")) st.fmt = prof.kind;
+      if (prn().dedupe && ctx.doc && recentlyPrinted(ctx.doc.number, 20000) && !confirm(`پسوولەی ${ctx.doc.number} ئێستا چاپ کرا. دووبارە چاپی بکەیتەوە؟`)) return;
+      return sendJob(build(job, ctx, c, st), ctx, st, prof);
+    }
+    preview(job, ctx, st);
   });
 };
 
+/* ---------- reprint & batch printing: always from the server's stored document (original values) ---------- */
+const stub = (n, R) => R ? `<div class="print-copy"><div class="rcpt"><div class="r-meta"><b dir="ltr">${esc(n)}</b></div></div></div>` : `<div class="print-copy"><div class="a4"><div class="sheet-no"><b></b><div dir="ltr">${esc(n)}</div></div></div></div>`;
+export async function reprintDoc(id, fmt = "a4") {
+  const d = await api("doc", { id }); REG.set(d.number, { ...d, _fresh: 0 });
+  printHtml(stub(d.number, fmt.startsWith("r")).replace(/^<div class="print-copy">|<\/div>$/g, ""), { format: fmt, receipt: fmt.startsWith("r") });
+}
+export async function printDocs(ids, { fmt = "a4", kind = "", prof = null, onStep } = {}) {
+  const c = cfg(), docs = [];
+  for (const [i, id] of ids.entries()) { const d = await api("doc", { id }); docs.push(d); REG.set(d.number, { ...d, _fresh: 0 }); onStep && onStep(i + 1, ids.length); }
+  const parts = [];
+  for (const d of docs) {
+    const ctx = await context(stub(d.number), c).catch(() => ({ doc: d }));
+    const st = { fmt, copies: 1, kind: kind && kindsFor(d.type).includes(kind) ? kind : defaultKind(d) };
+    parts.push(build({ html: stub(d.number, fmt.startsWith("r")), cls: clsOf(fmt), page: "" }, ctx, c, st));
+  }
+  if (!parts.length) return;
+  const copies = parts.flatMap(r => r.copies).map((h, i) => i ? h.replace('class="print-copy sp-copy-wrap"', 'class="print-copy sp-copy-wrap pb"') : h);
+  const res = { html: copies.join(""), cls: parts[0].cls, page: parts[0].page, copies };
+  return sendJob(res, { doc: docs[0] }, { fmt, kind, batch: `${docs.length} بەڵگە (${docs[0].number} …)` }, prof);
+}
+
+/* official / government details are kept per document number (and the last ones as a starting point) */
+const OFFK = "kaya_off_";
+function offLoad(n) { try { return n ? JSON.parse(localStorage.getItem(OFFK + n) || "null") : null; } catch { return null; } }
+function offSave(n, o) { try { localStorage.setItem(OFFK + n, JSON.stringify(o)); localStorage.setItem(OFFK + "_last", JSON.stringify({ ...o, letter_no: "", delivery_ref: "", po_no: "" })); } catch {} }
+const OFF_FIELDS = [["ministry", "وەزارەت"], ["directorate", "بەڕێوەبەرایەتی"], ["department", "فەرمانگە / بەش"], ["letter_no", "ژمارەی نووسراوی فەرمی"], ["contract_no", "ژمارەی گرێبەست"],
+  ["po_no", "ژمارەی داواکاری کڕین (PO)"], ["tender_no", "ژمارەی تەندەر"], ["delivery_ref", "ژمارەی گەیاندن"], ["delivery_date", "بەرواری گەیاندن"], ["recipient", "ناوی وەرگر"], ["representative", "نوێنەری ڕێگەپێدراو"]];
+function offDialog(number, cur, done) {
+  const v = { ...(JSON.parse(localStorage.getItem(OFFK + "_last") || "{}")), ...(cur || {}) };
+  const m = modal("🏛 زانیاری فەرمی / حکومی", `<p class="muted sm">تەنها زانیارییەک کە خۆت دەینووسیت چاپ دەکرێت — هیچ مۆر یان ژمارەیەکی فەرمی دروست ناکرێت.</p><div class="grid-form">${OFF_FIELDS.map(([k, l]) => `<label class="fld"><span>${l}</span><input data-o="${k}" value="${esc(v[k] || "")}" ${/_no|ref|date/.test(k) ? 'dir="ltr"' : ""}></label>`).join("")}</div>`,
+    { wide: true, foot: `<button class="btn ghost" id="of-off">بێ زانیاری فەرمی</button><button class="btn primary" id="of-ok">✓ دانان</button>` });
+  m.$("#of-ok").onclick = () => { const o = { _on: true }; m.$$("[data-o]").forEach(i => { o[i.dataset.o] = i.value.trim(); }); offSave(number, o); m.close(); done(o); };
+  m.$("#of-off").onclick = () => { offSave(number, { _on: false }); m.close(); done(null); };
+}
+
 function paperHtml(res, fmt) {
-  return res.copies.map(h => `<div class="spv-paper spv-${fmt}">${h}</div>`).join("");
+  return res.copies.map(h => `<div class="spv-paper spv-${fmt}${/sd-lhm/.test(h) ? " spv-lh" : ""}">${h}</div>`).join("");
 }
 function fitZoom(stage, fmt) {
-  const mm = { a4: 210, a5: 148, r80: 80, r58: 58 }[fmt] || 210;
+  const mm = { a4: 210, a5: 148, a3: 297, letter: 216, r80: 80, r58: 58, r100: 100 }[fmt] || 210;
   const px = mm * 3.7795 + 24, w = stage.clientWidth - 24;
   return Math.min(1.25, Math.max(.3, w / px));
 }
 function preview(job, ctx, st) {
-  const isR = st.fmt.startsWith("r");
-  const ov = {};
+  const isR = st.fmt.startsWith("r"), d = ctx.doc;
+  const ov = {}, P = prn();
+  let prof = ruleFor(jobKey(ctx, st), st.fmt);
   const T = (k, l) => `<button class="chip-btn" data-t="${k}">${l}</button>`;
-  const m = modal("👁 پێشبینینی چاپ", `<div class="spv">
+  const kinds = d && !isR ? kindsFor(d.type) : d ? kindsFor(d.type).filter(k => !["official", "handover"].includes(k)) : [];
+  const m = modal("👁 پێشبینینی چاپ" + (d ? " · " + d.number : ""), `<div class="spv">
     <div class="spv-bar">
-      <div class="seg sm" id="spv-f">${(isR ? [["r80", "80mm"], ["r58", "58mm"]] : [["a4", "A4"], ["a5", "A5"]]).map(([k, l]) => `<button data-f="${k}" class="${k === st.fmt ? "on" : ""}">${l}</button>`).join("")}</div>
+      <div class="seg sm" id="spv-f">${(isR ? [["r80", "80mm"], ["r58", "58mm"], ["r100", "100mm"]] : [["a4", "A4"], ["a5", "A5"], ["letter", "Letter"]]).map(([k, l]) => `<button data-f="${k}" class="${k === st.fmt ? "on" : ""}">${l}</button>`).join("")}</div>
+      ${kinds.length > 1 ? `<select id="spv-k" class="mini" title="جۆری بەڵگە">${kinds.map(k => `<option value="${k}" ${k === st.kind ? "selected" : ""}>${(KIND_TITLES[k] || [k])[0]}</option>`).join("")}</select>` : ""}
+      ${!isR && d ? `<select id="spv-th" class="mini" title="دیزاین">${THEMES.map(t => `<option value="${t.id}" ${t.id === cfg().theme ? "selected" : ""}>🎨 ${t.n}</option>`).join("")}</select>` : ""}
+      ${!isR && d && !VOUCHER.has(d.type) ? `<button class="btn ghost sm" id="spv-of">🏛 فەرمی${st.official ? " ✓" : ""}</button>` : ""}
       <div class="spv-cp"><span>کۆپی</span><button class="icon-btn sm" data-c="-1">−</button><b id="spv-n">${st.copies}</b><button class="icon-btn sm" data-c="1">＋</button></div>
-      <div class="seg sm" id="spv-z"><button data-z="fit" class="on">پڕ بە پەنجەرە</button><button data-z="1">100%</button></div>
-      <div class="spv-tg">${T("show_balance", "💳 قەرزی کڕیار")}${T("show_words", "🔤 بە پیت")}${isR ? T("r_qr", "▦ QR") + T("r_logo", "🖼 لۆگۆ") : T("sign", "✍ واژۆ") + T("watermark", "💧 مۆری دۆخ") + T("page_no", "# لاپەڕە")}</div>
-      ${can("admin.settings") ? `<a class="btn ghost sm" href="#/printset" id="spv-d">🎨 دیزاین</a>` : ""}
+      <div class="seg sm" id="spv-z"><button data-z="fit" class="on">پڕ</button><button data-z="1">100%</button></div>
+      <div class="spv-tg">${T("show_balance", "💳 قەرز")}${T("show_words", "🔤 بە پیت")}${T("show_usd", "💵 $")}${isR ? T("r_qr", "▦ QR") + T("r_logo", "🖼 لۆگۆ") : T("sign", "✍ واژۆ") + T("watermark", "💧 مۆر") + (cfg().lh_image ? T("lh_on", "📄 Letterhead") : "")}</div>
+      ${can("admin.settings") ? `<a class="btn ghost sm" href="#/printset" data-close>🎨 دیزاین</a>` : ""}
     </div>
     <div class="spv-stage" id="spv-s"><div class="spv-zoom" id="spv-p"></div></div></div>`,
-    { wide: true, cls: "spv-modal", foot: `<span class="muted sm spv-hint">بۆ PDF: لە پەنجەرەی چاپ «Save as PDF» هەڵبژێرە</span><button class="btn ghost" id="spv-x">داخستن</button><button class="btn primary" id="spv-go">⎙ چاپکردن</button>` });
+    { wide: true, cls: "spv-modal", foot: `<label class="spv-prn">🖨 <select id="spv-pr"><option value="">🖥 پەنجەرەی چاپی وێبگەڕ / PDF</option>${P.printers.map(x => `<option value="${x.id}" ${prof && prof.id === x.id ? "selected" : ""}>${esc(x.label || x.name)} · ${KINDS[x.kind] || ""}</option>`).join("")}</select><i id="spv-ag" class="spv-dot"></i></label>
+      <a class="btn ghost sm" href="#/printers" data-close>⚙</a><span class="grow"></span><button class="btn ghost" id="spv-x">داخستن</button><button class="btn primary" id="spv-go">⎙ چاپکردن</button>` });
   let zoom = "fit", res;
   const tog = () => m.$$("[data-t]").forEach(b => { const c = cfg(ov), k = b.dataset.t; b.classList.toggle("on", k === "watermark" ? c.watermark !== "none" : !!c[k]); });
   const draw = () => {
@@ -382,28 +480,38 @@ function preview(job, ctx, st) {
     p.style.zoom = zoom === "fit" ? fitZoom(s, st.fmt) : 1;
     tog();
   };
+  const dot = async () => { const el = m.$("#spv-ag"); if (!el) return; if (!P.printers.length) { el.className = "spv-dot"; el.title = ""; return; } const a = await agentStatus(); el.className = "spv-dot " + (a.ok ? "on" : "off"); el.title = a.ok ? "ئەجێنتی چاپ ئامادەیە" : agentErr(a.error || "agent_offline"); };
   m.$("#spv-f").onclick = e => { const b = e.target.closest("[data-f]"); if (!b) return; st.fmt = b.dataset.f; m.$$("#spv-f button").forEach(x => x.classList.toggle("on", x === b)); draw(); };
   m.$("#spv-z").onclick = e => { const b = e.target.closest("[data-z]"); if (!b) return; zoom = b.dataset.z; m.$$("#spv-z button").forEach(x => x.classList.toggle("on", x === b)); draw(); };
+  if (m.$("#spv-k")) m.$("#spv-k").onchange = e => { st.kind = e.target.value; if (st.kind === "official") st.official = true; prof = ruleFor(jobKey(ctx, st), st.fmt) || prof; if (prof) m.$("#spv-pr").value = prof.id; draw(); };
+  if (m.$("#spv-th")) m.$("#spv-th").onchange = e => { ov.theme = e.target.value; ov.accent = ""; ov.accent2 = ""; draw(); };
+  if (m.$("#spv-of")) m.$("#spv-of").onclick = () => offDialog(d.number, st.off, o => { st.off = o || {}; st.official = !!o; m.$("#spv-of").textContent = "🏛 فەرمی" + (o ? " ✓" : ""); draw(); });
   m.el.querySelector(".spv-cp").onclick = e => { const b = e.target.closest("[data-c]"); if (!b) return; st.copies = Math.max(1, Math.min(5, st.copies + +b.dataset.c)); m.$("#spv-n").textContent = st.copies; draw(); };
   m.$(".spv-tg").onclick = e => { const b = e.target.closest("[data-t]"); if (!b) return; const k = b.dataset.t, c = cfg(ov); if (k === "watermark") ov.watermark = c.watermark === "none" ? "status" : "none"; else ov[k] = !c[k]; draw(); };
+  m.$("#spv-pr").onchange = e => { prof = P.printers.find(x => x.id === e.target.value) || null; if (prof && prof.kind && /^r/.test(prof.kind) === isR && prof.kind !== st.fmt && (KINDS[prof.kind])) { st.fmt = prof.kind; m.$$("#spv-f button").forEach(x => x.classList.toggle("on", x.dataset.f === st.fmt)); draw(); } dot(); };
   m.$("#spv-x").onclick = () => m.close();
-  if (m.$("#spv-d")) m.$("#spv-d").onclick = () => m.close();
-  m.$("#spv-go").onclick = () => { m.close(); realPrint(res); };
+  m.$$("[data-close]").forEach(a => a.addEventListener("click", () => m.close()));
+  m.$("#spv-go").onclick = () => {
+    if (prn().dedupe && d && recentlyPrinted(d.number, 20000) && !confirm(`${d.number} ئێستا چاپ کرا. دووبارە؟`)) return;
+    m.close(); sendJob(res, ctx, st, prof);
+  };
   const ro = window.ResizeObserver ? new ResizeObserver(() => { if (zoom === "fit") m.$("#spv-p").style.zoom = fitZoom(m.$("#spv-s"), st.fmt); }) : null;
   ro && ro.observe(m.$("#spv-s"));
-  draw();
+  draw(); dot();
   setTimeout(() => m.$("#spv-go").focus(), 60);
 }
 
 /* ======================= designer page #/printset ======================= */
 function sampleDoc(kind) {
-  const cur = base(), credit = kind === "credit";
+  const cur = base(), credit = ["credit", "delivery", "official", "long"].includes(kind);
   if (kind === "pay") return { id: "s", type: "payment_in", number: "RCV-000128", date: today(), status: "posted", currency: cur, rate: 1, total: 300000, total_base: 300000, paid_base: 300000, party_id: "s", _fresh: Date.now(),
-    data: { party_name: "شیلان ئەحمەد", party_phone: "07701234567", user_name: (S.boot.user || {}).name, note: "دانەوەی قەرز", payments: [{ cashbox: "سندوقی سەرەکی", amount: 300000, currency: cur }] } };
-  const lines = (ED().sample || [["کاڵای یەکەم", 1, 35000], ["کاڵای دووەم", 2, 42000], ["خزمەتگوزاری دامەزراندن", 1, 125000], ["کاڵای سێیەم", 3, 15000], ["پارچەی یەدەک", 1, 18000]]).map(([name, qty, price]) => ({ name, qty, price, total: qty * price }));
+    data: { party_name: "هێمن ئەحمەد (وەستا)", party_phone: "07701234567", user_name: (S.boot.user || {}).name, note: "دانەوەی قەرز", payments: [{ cashbox: "سندوقی سەرەکی", amount: 300000, currency: cur }] } };
+  const lines = (ED().sample || [["کاڵای یەکەم", 1, 850000], ["کاڵای دووەم", 3, 145000], ["کاڵای سێیەم (مەتر)", 20, 4500], ["پارچەی یەدەک", 20, 1500], ["خزمەتگوزاری دامەزراندن", 1, 30000]]).map(([name, qty, price]) => ({ name, qty, price, total: qty * price }));
+  if (kind === "long") { const extra = ED().sample_more || ["کاڵای A", "کاڵای B", "کاڵای C", "کاڵای D", "پارچەی یەدەک", "خزمەتگوزاری", "کاڵای E", "کاڵای F (مەتر)", "کاڵای G", "کاڵای H"];
+    for (let i = 0; i < 25; i++) { const n = extra[i % extra.length], q = 1 + (i * 7) % 12, pr = 2500 + ((i * 3797) % 60) * 1000; lines.push({ name: n, qty: q, price: pr, total: q * pr, unit: i % 3 ? "دانە" : "مەتر", discount: i % 9 === 4 ? 5 : 0 }); if (i % 9 === 4) lines[lines.length - 1].total = Math.round(q * pr * .95); } }
   const total = lines.reduce((a, l) => a + l.total, 0), paid = credit ? 500000 : total;
   return { id: "s", type: "sale", number: "INV-000342", date: today(), status: credit ? "partial" : "paid", currency: cur, rate: 1, total, total_base: total, paid_base: paid, party_id: "s", _fresh: Date.now(),
-    data: { party_name: credit ? "شیلان ئەحمەد" : "", party_phone: credit ? "07701234567" : "", user_name: (S.boot.user || {}).name, lines, payments: [{ cashbox: "سندوقی سەرەکی", amount: paid, currency: cur }] } };
+    data: { party_name: credit ? "هێمن ئەحمەد (وەستا)" : "", party_phone: credit ? "07701234567" : "", user_name: (S.boot.user || {}).name, lines, payments: [{ cashbox: "سندوقی سەرەکی", amount: paid, currency: cur }] } };
 }
 async function sampleJob(kind, fmt) {
   const R = fmt.startsWith("r");
@@ -411,11 +519,11 @@ async function sampleJob(kind, fmt) {
     const rows = [["2026-11-02", "INV-000301", 1250000, 0], ["2026-11-10", "RCV-000110", 0, 500000], ["2026-11-24", "INV-000327", 420000, 0], ["2026-12-01", "RCV-000121", 0, 300000]];
     let bal = 0;
     const tb = `<table class="dt"><thead><tr><th>بەروار</th><th>بەڵگە</th><th class="num">زیاد</th><th class="num">کەم</th><th class="num">ماوە</th></tr></thead><tbody>${rows.map(r => { bal += r[2] - r[3]; return `<tr><td>${r[0]}</td><td dir="ltr">${r[1]}</td><td class="num">${r[2] ? num(r[2]) : ""}</td><td class="num">${r[3] ? num(r[3]) : ""}</td><td class="num"><b>${num(bal)}</b></td></tr>`; }).join("")}</tbody></table>`;
-    const inner = R ? `<div class="rcpt"><h3>کەشف حساب — شیلان ئەحمەد</h3>${tb}</div>` : `<h2 style="text-align:center">${esc(coName())}</h2><h3 style="text-align:center">کەشف حساب — شیلان ئەحمەد</h3><p>07701234567 · ${today()}</p>${tb}`;
+    const inner = R ? `<div class="rcpt"><h3>کەشف حساب — هێمن ئەحمەد</h3>${tb}</div>` : `<h2 style="text-align:center">${esc(coName())}</h2><h3 style="text-align:center">کەشف حساب — هێمن ئەحمەد</h3><p>07701234567 · ${today()}</p>${tb}`;
     return { job: { html: `<div class="print-copy">${inner}</div>`, cls: clsOf(fmt), page: "" }, ctx: {} };
   }
   const d = sampleDoc(kind);
-  const ctx = { doc: d, bal: kind === "credit" ? 1185000 : kind === "pay" ? 885000 : 0, link: location.origin + location.pathname };
+  const ctx = { doc: d, bal: ["credit", "long", "official"].includes(kind) ? d.total_base - d.paid_base + 250000 : kind === "pay" ? 885000 : 0, link: location.origin + location.pathname, party: d.data.party_name ? { address: "سلێمانی — بەختیاری", code: "C-0042" } : {} };
   let inner;
   if (R) { const { receiptHtml } = await import("./pos.js"); inner = receiptHtml(d); }
   else { const { docSheet } = await import("./docs.js"); inner = `<div class="a4">${docSheet(d, true)}</div>`; }
@@ -444,24 +552,23 @@ const PRESETS = [
   ["modern", "مۆدێرن", { h_layout: "modern", f_layout: "cards", r_style: "invert" }],
   ["minimal", "سادە", { h_layout: "minimal", f_layout: "lines", r_style: "compact" }],
   ["image", "وێنەی سەروو و خوارەوە", { h_layout: "image", f_layout: "image", r_style: "center" }]];
-const COLORS = ["#b8326a", "#5b2a6e", "#c9a25e", "#c2410c", "#b91c1c", "#1d4ed8", "#0f766e", "#111827", "#7c3aed", "#b45309", "#15803d", "#be185d", "#0369a1"];
+const COLORS = ["#c2410c", "#b91c1c", "#1d4ed8", "#0f766e", "#111827", "#7c3aed", "#b45309", "#15803d", "#be185d", "#0369a1"];
 const getK = (o, k) => k.split(".").reduce((a, x) => (a || {})[x], o);
 const setK = (o, k, v) => { const ks = k.split("."), l = ks.pop(); ks.reduce((a, x) => (a[x] = a[x] || {}), o)[l] = v; };
 
 async function designer(el) {
   const admin = can("admin.settings");
   const ed = ED().def || {}, base0 = () => ({ ...DEF, ...ed, titles: { ...DEF.titles, ...(ed.titles || {}) } });
-  const st0 = S.boot.settings || {};
   const D = JSON.parse(JSON.stringify({ ...base0(), ...raw(), titles: { ...base0().titles, ...(raw().titles || {}) } }));
-  D.accent = D.accent || st0.brand_color || "#b87333";
+  const st0 = S.boot.settings || {};
   let tab = "style", fmt = "a4", kind = "credit", dirty = false;
-  el.innerHTML = `<div class="page-head"><div><h1>🖨 دیزاینی چاپ و پسوولە</h1><p class="muted">سەرەوە و خوارەوەی پسوولە، لۆگۆ، ڕەنگ، ناونیشان و تەلەفۆن — پێشبینینی زیندوو بۆ A4 و پسوولەی 80/58mm</p></div>
-    <div class="row gap wrap"><button class="btn ghost" id="pd-ex">⤓ هەناردن</button>${admin ? `<button class="btn ghost" id="pd-im">⤒ هاوردن</button><button class="btn ghost" id="pd-rs">↺ بنەڕەت</button><button class="btn primary" id="pd-sv">✓ پاشەکەوتکردن</button>` : ""}</div></div>
+  el.innerHTML = `<div class="page-head"><div><h1>🖨 دیزاینی چاپ و پسوولە</h1><p class="muted">سەرەوە و خوارەوەی پسوولە، لۆگۆ، ڕەنگ، ناونیشان و تەلەفۆن — پێشبینینی زیندوو بۆ <bdi dir="ltr">A4</bdi> و پسوولەی <bdi dir="ltr">80 / 58 mm</bdi></p></div>
+    <div class="row gap wrap"><a class="btn ghost" href="#/printers">🖨 پرینتەرەکان</a><button class="btn ghost" id="pd-ex">⤓ هەناردن</button>${admin ? `<button class="btn ghost" id="pd-im">⤒ هاوردن</button><button class="btn ghost" id="pd-rs">↺ بنەڕەت</button><button class="btn primary" id="pd-sv">✓ پاشەکەوتکردن</button>` : ""}</div></div>
     ${admin ? "" : `<div class="card pad sm warn-bg">👁 تەنها بینین — گۆڕینی دیزاین بۆ خاوەن/بەڕێوەبەرە.</div>`}
     <div class="pd">
       <aside class="card pad pd-side"><div class="seg sm wrap pd-tabs" id="pd-t">${[["style", "🎨 شێواز"], ["head", "⬆ سەرەوە"], ["foot", "⬇ خوارەوە"], ["rcpt", "🧾 پسوولەی بچووک"], ["docs", "📄 بەڵگەکان"], ["beh", "⚙ چاپ"]].map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${l}</button>`).join("")}</div><div id="pd-b" class="pd-body"></div></aside>
       <section class="card pad pd-prev"><div class="row between wrap gap"><div class="seg sm" id="pd-f">${[["a4", "A4"], ["a5", "A5"], ["r80", "80mm"], ["r58", "58mm"]].map(([k, l]) => `<button data-f="${k}" class="${k === fmt ? "on" : ""}">${l}</button>`).join("")}</div>
-        <div class="seg sm" id="pd-k">${[["credit", "فرۆشتنی قەرز"], ["cash", "فرۆشتنی کاش"], ["pay", "وەرگرتنی پارە"], ["report", "ڕاپۆرت"]].map(([k, l]) => `<button data-k="${k}" class="${k === kind ? "on" : ""}">${l}</button>`).join("")}</div>
+        <div class="seg sm wrap" id="pd-k">${[["credit", "فرۆشتنی قەرز"], ["cash", "کاش"], ["long", "٣٠ کاڵا"], ["delivery", "گواستنەوە"], ["official", "فەرمی"], ["pay", "وەرگرتنی پارە"], ["report", "ڕاپۆرت"]].map(([k, l]) => `<button data-k="${k}" class="${k === kind ? "on" : ""}">${l}</button>`).join("")}</div>
         <button class="btn ghost sm" id="pd-tp">⎙ چاپی تاقیکردنەوە</button></div>
         <div class="spv-stage pd-stage" id="pd-s"><div class="spv-zoom" id="pd-p"></div></div></section>
     </div>`;
@@ -476,25 +583,29 @@ async function designer(el) {
     return `<label class="fld"><span>${label}</span><input data-k="${k}" value="${esc(v ?? "")}"${ph0}${o.dir ? ` dir="${o.dir}"` : ""}${dis}>${o.hint ? `<small>${o.hint}</small>` : ""}</label>`;
   };
   const TABS = {
-    style: () => `<h4>شێوازی ئامادە</h4><div class="pd-presets">${PRESETS.map(([k, l, p]) => `<button class="pd-pre ${D.preset === k ? "on" : ""}" data-pre="${k}" ${admin ? "" : "disabled"}><i class="pp-${p.h_layout}"><em></em><s></s><u></u></i><b>${l}</b></button>`).join("")}</div>
-      <h4>ڕەنگی سەرەکی</h4><div class="swatches">${COLORS.map(x => `<button class="sw ${D.accent === x ? "on" : ""}" style="--c:${x}" data-col="${x}" ${admin ? "" : "disabled"}></button>`).join("")}<input type="color" data-k="accent" value="${esc(D.accent)}" ${admin ? "" : "disabled"}></div>
+    style: () => `<h4>دیزاینی بەڵگەکان (${THEMES.length})</h4><div class="pd-themes">${THEMES.map(t => `<button class="pd-th ${D.theme === t.id ? "on" : ""}" data-theme="${t.id}" ${admin ? "" : "disabled"} style="--a:${t.a};--a2:${t.a2}"><i class="tm tm-${t.head} tmd-${t.deco}${t.mono ? " tmm" : ""}"><em></em><s></s><s></s><s></s><u></u></i><b>${t.n}</b></button>`).join("")}</div>
+      <h4>ڕەنگ (ئارەزوومەندانە)</h4><div class="row gap wrap"><label class="fld"><span>ڕەنگی سەرەکی</span><input type="color" data-k="accent" value="${esc(D.accent || themeOf(D.theme).a)}" ${admin ? "" : "disabled"}></label><label class="fld"><span>ڕەنگی دووەم</span><input type="color" data-k="accent2" value="${esc(D.accent2 || themeOf(D.theme).a2)}" ${admin ? "" : "disabled"}></label>${admin ? `<button class="btn ghost sm" id="pd-acr">↺ ڕەنگی دیزاین</button>` : ""}</div>
       ${F("logo", "لۆگۆ", "img", { empty: st0.logo ? "لۆگۆی سیستەم بەکاردێت" : "بێ لۆگۆ", hint: "PNG ی بێ باکگراوند باشترە. ئەگەر بەتاڵ بێت لۆگۆی ڕێکخستنەکان بەکاردێت." })}
       ${F("logo_size", "قەبارەی لۆگۆ", "range", { min: 40, max: 160, unit: "px" })}${F("logo_round", "لۆگۆ بازنەیی بێت", "bool")}
-      ${F("font", "قەبارەی نووسین (A4)", "range", { min: 80, max: 130, unit: "%" })}
+      ${F("font", "قەبارەی نووسین (A4)", "range", { min: 80, max: 130, unit: "%" })}${F("title_en", "ناونیشانی ئینگلیزی لە ژێر ناونیشان (Sales Invoice)", "bool")}
       ${F("watermark", "مۆری ناوەڕاستی لاپەڕە", "select", { opts: [["status", "دۆخی پسوولە (پارەدراوە / قەرز)"], ["logo", "لۆگۆی کاڵ"], ["none", "هیچ"]] })}`,
     head: () => `${F("h_layout", "شێوازی سەرەوە", "select", { opts: [["split", "لۆگۆ و ناو لە لایەک، پەیوەندی لە لایەکی تر"], ["center", "هەموو لە ناوەڕاست"], ["banner", "باندی ڕەنگاوڕەنگ"], ["modern", "مۆدێرن (هێڵی ڕەنگ)"], ["minimal", "سادە (یەک دێڕ)"], ["image", "وێنەی سەروو (Letterhead)"]] })}
-      ${F("name", "ناوی دوکان", "text", { ph: coName() })}${F("name2", "ناوی دووەم (ئینگلیزی/عەرەبی)", "text", { ph: "My Store", dir: "auto" })}
+      ${F("name", "ناوی دوکان", "text", { ph: coName() })}${F("name2", "ناوی دووەم (ئینگلیزی/عەرەبی)", "text", { ph: ED().ph_name2 || "My Store", dir: "auto" })}
       ${F("slogan", "دروشم / وەسف", "text", { ph: st0.receipt_header || ED().slogan || "" })}
       ${F("lines", "دێڕی زیادە (هەر دێڕێک جیا)", "area", { rows: 2, ph: "بریکاری فەرمی ...\nدامەزراندن و چاککردنەوە" })}
       ${F("phones", "ژمارە تەلەفۆنەکان (هەر یەک لە دێڕێک)", "area", { rows: 2, ph: st0.phone || "0750 000 0000" })}
       ${F("address", "ناونیشان", "text", { ph: st0.address || "سلێمانی — شەقامی ..." })}${F("email", "ئیمەیڵ", "text", { dir: "ltr" })}${F("website", "ماڵپەڕ", "text", { dir: "ltr" })}
+      <div class="grid-2">${F("reg_no", "ژمارەی تۆماری کۆمپانیا", "text", { dir: "ltr" })}${F("tax_no", "ژمارەی باج (ئەگەر هەیە)", "text", { dir: "ltr" })}</div>
       ${F("h_contacts", "پەیوەندییەکان لە سەرەوە پیشان بدە", "bool")}
+      <h4>📄 کاغەزی فەرمی (Letterhead) — هەموو لاپەڕە</h4><p class="muted sm">وێنەی تەواوی کاغەزەکەت (A4) دابنێ — سەرەوە، خوارەوە و لۆگۆی کاڵ. سیستەم ناوەڕۆک لە نێوان دوو بەشەکەدا دادەنێت و لە هەموو لاپەڕەیەک دووبارەی دەکاتەوە.</p>
+      ${F("lh_image", "وێنەی کاغەز (A4 تەواو)", "img", { w: 1654, h: 2339, t: "image/jpeg", empty: "نییە" })}${F("lh_on", "کاغەزی فەرمی بەکاربهێنە بۆ A4/A5", "bool")}
+      <div class="grid-2">${F("lh_top", "بۆشایی سەرەوە", "range", { min: 10, max: 90, unit: "mm" })}${F("lh_bottom", "بۆشایی خوارەوە", "range", { min: 10, max: 80, unit: "mm" })}</div>
       ${F("h_image", "وێنەی سەروو (Letterhead)", "img", { w: 2000, h: 700, t: "image/jpeg", empty: "نییە", hint: "لە Canva/Photoshop دیزاینی بکە (پانی 2480px). تەنها بۆ شێوازی «وێنەی سەروو»." })}`,
     foot: () => `${F("f_layout", "شێوازی خوارەوە", "select", { opts: [["bar", "باند (پەیوەندی + QR)"], ["lines", "دێڕی ناوەڕاست"], ["cards", "سێ ستوون (پەیوەندی · پارەدان · QR)"], ["image", "وێنەی خوارەوە"], ["none", "هیچ"]] })}
       ${F("f_thanks", "نامەی سوپاس", "text", { ph: st0.receipt_footer || "سوپاس بۆ متمانەتان 🙏" })}
       ${F("f_terms", "مەرجەکان (گەڕاندنەوە / گەرەنتی)", "area", { rows: 3, ph: "کاڵای فرۆشراو تا ٣ ڕۆژ دەگۆڕدرێتەوە بە پسوولە.\nگەرەنتی بەپێی کارتی گەرەنتی." })}
       ${F("bank", "زانیاری پارەدان (FIB / بانک / FastPay)", "area", { rows: 2, ph: "FIB: 0750 000 0000\nبانکی ... : IQ00 ..." })}
-      <div class="grid-2">${F("wa", "واتسئاپ", "text", { dir: "ltr", ph: "0750..." })}${F("ig", "ئینستاگرام", "text", { dir: "ltr", ph: "my.store" })}${F("fb", "فەیسبووک", "text", { dir: "ltr" })}${F("tt", "تیکتۆک", "text", { dir: "ltr" })}</div>
+      <div class="grid-2">${F("wa", "واتسئاپ", "text", { dir: "ltr", ph: "0750..." })}${F("ig", "ئینستاگرام", "text", { dir: "ltr", ph: ED().ph_ig || "my.store" })}${F("fb", "فەیسبووک", "text", { dir: "ltr" })}${F("tt", "تیکتۆک", "text", { dir: "ltr" })}</div>
       ${F("qr", "QR کۆد", "select", { opts: [["none", "نییە"], ["wa", "واتسئاپی دوکان"], ["web", "ماڵپەڕ"], ["statement", "لینکی کەشف حسابی کڕیار (Kaya Plus)"], ["doc", "زانیاری پسوولە"], ["custom", "دەقی تایبەت"]] })}
       ${D.qr === "custom" ? F("qr_text", "دەقی QR", "text", { dir: "ltr" }) : ""}
       ${F("sign", "شوێنی واژۆ (A4)", "bool")}${F("sign_labels", "ناوی شوێنەکانی واژۆ (بە · جیا بکەرەوە)", "text")}
@@ -505,8 +616,9 @@ async function designer(el) {
       ${F("r_font", "قەبارەی نووسین", "range", { min: 80, max: 135, unit: "%" })}${F("r_margin", "پەراوێز", "range", { min: 0, max: 8, unit: "mm" })}
       ${F("r_logo", "لۆگۆ لە پسوولە", "bool")}${F("r_qr", "QR لە خوارەوە", "bool")}${F("r_barcode", "بارکۆدی ژمارەی پسوولە", "bool")}
       <p class="muted sm">ناو، تەلەفۆن، ناونیشان، سوپاس و مەرجەکان لە بەشەکانی سەرەوە و خوارەوە وەردەگیرێن.</p>`,
-    docs: () => `<h4>ناونیشانی بەڵگەکان</h4><div class="grid-2">${TYPES.map(([k, l]) => F("titles." + k, l)).join("")}</div>
-      <h4>چی پیشان بدرێت</h4>${F("show_balance", "قەرزی پێشوو / ماوەی کڕیار", "bool")}${F("show_words", "کۆی گشتی بە پیت (کوردی)", "bool")}${F("show_phone", "تەلەفۆنی کڕیار", "bool")}${F("show_cashier", "ناوی کارمەند", "bool")}${F("show_time", "کات لە پسوولە", "bool")}${F("show_barcode", "بارکۆد لە A4", "bool")}${F("page_no", "ژمارەی لاپەڕە (1 / 2)", "bool")}
+    docs: () => `<h4>ناونیشانی بەڵگەکان</h4><p class="muted sm">بەتاڵ = ناونیشانی بنەڕەت (کوردی + ئینگلیزی).</p><div class="grid-2">${Object.entries(KIND_TITLES).map(([k, [t]]) => F("titles.k_" + k, t, "text", { ph: t })).join("")}</div>
+      <h4>ستوونەکانی خشتە</h4>${F("cols.code", "کۆدی کاڵا", "select", { opts: [["auto", "ئۆتۆماتیک (ئەگەر هەبێت)"], ["true", "هەمیشە"], ["false", "نەخێر"]] })}${F("cols.unit", "یەکە (دانە، مەتر...)", "bool")}${F("cols.disc", "داشکاندن", "select", { opts: [["auto", "ئەگەر هەبێت"], ["true", "هەمیشە"], ["false", "نەخێر"]] })}
+      <h4>چی پیشان بدرێت</h4>${F("show_balance", "قەرزی پێشوو / ماوەی کڕیار", "bool")}${F("show_words", "کۆی گشتی بە پیت (کوردی)", "bool")}${F("show_usd", "کۆی گشتی بە دۆلار ≈ (بە نرخی ئەمڕۆ)", "bool")}${F("show_phone", "تەلەفۆنی کڕیار", "bool")}${F("show_cashier", "ناوی کارمەند", "bool")}${F("show_time", "کات لە پسوولە", "bool")}${F("show_barcode", "بارکۆد لە A4", "bool")}${F("page_no", "ژمارەی لاپەڕە (1 / 2)", "bool")}
       ${F("copy_labels", "ناوی کۆپییەکان (بە · جیا بکەرەوە)", "text", { hint: "کاتێک ٢ کۆپی چاپ دەکەیت" })}`,
     beh: () => `${F("preview", "پێشبینینی چاپ", "select", { opts: [["docs", "بۆ بەڵگە و ڕاپۆرتەکان (POS خێرا چاپ دەکات)"], ["always", "هەمیشە، POS یش"], ["never", "هەرگیز — ڕاستەوخۆ چاپ"]] })}
       ${F("margin", "پەراوێزی A4/A5", "range", { min: 4, max: 20, unit: "mm" })}
@@ -518,7 +630,8 @@ async function designer(el) {
     const my = ++seq;
     const { job, ctx } = await sampleJob(kind, fmt);
     if (my !== seq) return;
-    const res = build(job, ctx, cfg({ ...D, titles: D.titles }), { fmt, copies: 1 });
+    const res = build(job, ctx, cfg({ ...D, titles: D.titles }), { fmt, copies: 1, kind: kind === "delivery" ? "delivery" : kind === "official" ? "official" : undefined, official: kind === "official",
+      off: kind === "official" ? { ministry: "وەزارەتی کارەبا", directorate: "بەڕێوەبەرایەتی گشتی کارەبای سلێمانی", department: "بەشی کڕین", letter_no: "2026/1184", contract_no: "C-77/2026", po_no: "PO-5521", recipient: "ئەندازیار ئاراس محەمەد" } : {} });
     const s = $("#pd-s"), p = $("#pd-p");
     p.innerHTML = paperHtml(res, fmt); p.style.zoom = fitZoom(s, fmt);
   };
@@ -531,7 +644,8 @@ async function designer(el) {
   const body = $("#pd-b");
   const onIn = e => {
     const k = e.target.dataset.k; if (!k) return;
-    const v = e.target.type === "checkbox" ? e.target.checked : e.target.type === "range" ? +e.target.value : e.target.value;
+    let v = e.target.type === "checkbox" ? e.target.checked : e.target.type === "range" ? +e.target.value : e.target.value;
+    if (k.startsWith("cols.") && e.target.tagName === "SELECT") v = v === "true" ? true : v === "false" ? false : v;
     setK(D, k, v); dirty = true;
     const rv = body.querySelector(`[data-rv="${k}"]`); if (rv) rv.textContent = v + (rv.textContent.replace(/^[\d.]+/, ""));
     if (k === "qr" || k === "accent") draw();
@@ -540,6 +654,9 @@ async function designer(el) {
   body.addEventListener("input", onIn); body.addEventListener("change", onIn);
   body.addEventListener("click", async e => {
     const pre = e.target.closest("[data-pre]"), col = e.target.closest("[data-col]"), im = e.target.closest("[data-img]"), ix = e.target.closest("[data-imgx]");
+    const thb = e.target.closest("[data-theme]");
+    if (thb) { const t = themeOf(thb.dataset.theme); D.theme = t.id; D.accent = ""; D.accent2 = ""; D.h_layout = { split: "split", center: "center", official: "center", banner: "banner", minimal: "minimal", sidebar: "modern" }[t.head] || "split"; dirty = true; draw(); prev(); }
+    if (e.target.closest("#pd-acr")) { D.accent = ""; D.accent2 = ""; dirty = true; draw(); prev(); }
     if (pre) { const p = PRESETS.find(x => x[0] === pre.dataset.pre); Object.assign(D, p[2], { preset: p[0] }); dirty = true; draw(); prev(); if (p[0] === "image" && !D.h_image) toast("⬆ لە بەشی «سەرەوە» وێنەی سەروو دابنێ", "info"); }
     if (col) { D.accent = col.dataset.col; dirty = true; draw(); prev(); }
     if (im) { const v = await pickImage({ maxW: +im.dataset.w, maxH: +im.dataset.h, type: im.dataset.t, q: .86 }); if (v) { setK(D, im.dataset.img, v); dirty = true; draw(); prev(); } }
@@ -549,9 +666,9 @@ async function designer(el) {
   $("#pd-ex").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(D, null, 1)], { type: "application/json" })); a.download = "kaya-print-design.json"; a.click(); };
   if (!admin) return;
   $("#pd-im").onclick = () => { const i = document.createElement("input"); i.type = "file"; i.accept = ".json,application/json"; i.onchange = () => { const f = i.files[0]; if (!f) return; f.text().then(t => { try { const o = JSON.parse(t); Object.keys(o).forEach(k => { if (k in DEF) D[k] = o[k]; }); dirty = true; draw(); prev(); toast("✓ هاوردرا — پاشەکەوتی بکە", "good"); } catch { toast("فایلەکە دروست نییە", "bad"); } }); }; i.click(); };
-  $("#pd-rs").onclick = () => { if (!confirm("هەموو دیزاینەکە بگەڕێتەوە بۆ بنەڕەت؟")) return; Object.keys(D).forEach(k => delete D[k]); Object.assign(D, JSON.parse(JSON.stringify(base0()))); D.accent = D.accent || st0.brand_color || "#b87333"; dirty = true; draw(); prev(); };
+  $("#pd-rs").onclick = () => { if (!confirm("هەموو دیزاینەکە بگەڕێتەوە بۆ بنەڕەت؟")) return; Object.keys(D).forEach(k => delete D[k]); Object.assign(D, JSON.parse(JSON.stringify(base0()))); dirty = true; draw(); prev(); };
   $("#pd-sv").onclick = async () => {
-    const out = {}; Object.keys(DEF).forEach(k => { out[k] = D[k]; });
+    const out = {}; Object.keys(base0()).forEach(k => { out[k] = D[k]; });
     try { S.boot.settings = await api("settings_save", { data: { print_studio: out } }); dirty = false; toast("✓ دیزاینی چاپ پاشەکەوت کرا", "good"); } catch (e) { fail(e); }
   };
   const leave = () => { if (dirty && !location.hash.startsWith("#/printset")) toast("⚠ گۆڕانکارییەکانی دیزاینی چاپ پاشەکەوت نەکران", "warn"); window.removeEventListener("hashchange", leave); };
@@ -559,18 +676,17 @@ async function designer(el) {
 }
 
 export const printRoutes = { printset: designer };
-window.kayaPrint = { version: "21.8.1", cfg, build, kuWords, amountWords, qrSvg, DEF };
-window.kayaRoutes = { ...(window.kayaRoutes || {}), printset: designer };
-// menu: Settings → Print & receipt design (AIO menu; editions with their own menu add it themselves)
+window.kayaPrint = { version: "21.9.0", cfg, build, kuWords, amountWords, qrSvg, reprintDoc, printDocs, DEF };
+window.kayaRoutes = { ...(window.kayaRoutes || {}), printset: designer, printers: (...a) => import("./kaya-printers.js").then(m => m.printerRoutes.printers(...a)) };
+// AIO menu: Settings → Print design + Printers (editions with their own menu add them themselves)
 window.kayaNav = (items) => {
-  if (window.shovaNav) return items; // editions (Shova, Barg …) build their own menu
+  if (window.shovaNav) return items;
   try {
-    const lbl = S.lang === "ar" ? "🖨 تصميم الطباعة والفواتير" : S.lang === "en" ? "🖨 Print & receipt design" : "🖨 دیزاینی چاپ و پسوڵە";
-    const has = (x) => x.to === "printset" || (x.kids || []).some((k) => k[1] === "printset");
-    if (items.some(has)) return items;
+    const L = (k, a, e) => (S.lang === "ar" ? a : S.lang === "en" ? e : k);
+    const add = [[L("🖨 دیزاینی چاپ و پسوڵە", "🖨 تصميم الطباعة والفواتير", "🖨 Print & receipt design"), "printset", null, "admin.settings"], [L("🖨 پرینتەر و چاپی بێدەنگ", "🖨 الطابعات والطباعة الصامتة", "🖨 Printers & silent printing"), "printers", null, null]];
+    const has = (to) => items.some((x) => x.to === to || (x.kids || []).some((k) => k[1] === to));
     const g = items.find((x) => (x.kids || []).some((k) => k[1] === "admin/settings"));
-    if (g) g.kids = [...g.kids, [lbl, "printset", null, "admin.settings"]];
-    else items.push({ k: lbl, i: "file-text", to: "printset", p: ["admin.settings"] });
+    for (const k of add) if (!has(k[1])) { if (g) g.kids = [...g.kids, k]; else items.push({ k: k[0], i: "printer", to: k[1], p: k[3] ? [k[3]] : [] }); }
   } catch (e) { console.warn("kaya print nav", e); }
   return items;
 };

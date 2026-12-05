@@ -1,4 +1,4 @@
-/*! Kaya POS & ERP 21.8.1 · interface polish for every edition (AIO, Shova, Barg, Gold, Pharmacy …):
+/*! Kaya POS & ERP 21.9 · interface polish for every edition (AIO, Shova, Barg, Gold, Pharmacy …):
     Arabic / English for Kurdish-only labels in shared modules, readable names for icon-only buttons,
     Enter-to-sign-in, honest online status on the login screen, "," instead of "،" in English.
     Editions extend it: window.kayaFix.add("ku|ar|en\n…"), window.kayaFix.hide(["#/route", …]), window.kayaFix.onRender(fn).
@@ -89,11 +89,61 @@ if (!window.kayaFix) {
     } catch {}
   };
 
+
+  /* 21.9 · from Shova 4.0: symbols some phones/PCs have no font for (⎙ ⤓ ✎ ✕ ☰ …) become drawn icons;
+     negative numbers keep their minus on the left in right-to-left screens. Shova does both itself. */
+  const SVG = d => `<svg class="ic sh-g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const G = {
+    "⎙": [SVG('<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>'), "چاپ"],
+    "⤓": [SVG('<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>'), "داگرتن"],
+    "⤒": [SVG('<path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'), "هاوردن"],
+    "✎": [SVG('<path d="M21.17 6.81a1 1 0 0 0-3.98-3.98L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/>'), "دەستکاری"],
+    "✕": [SVG('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'), "داخستن"], "✖": [SVG('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'), "سڕینەوە"], "✗": [SVG('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'), "نەخێر"],
+    "☰": [SVG('<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/>'), "لیست"],
+    "⌕": [SVG('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>'), "گەڕان"],
+    "⟳": [SVG('<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>'), "نوێکردنەوە"],
+    "↻": [SVG('<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>'), "نوێکردنەوە"],
+    "↺": [SVG('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>'), "گەڕاندنەوە"], "⟲": [SVG('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>'), "گەڕاندنەوە"],
+    "↩": [SVG('<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/>'), "گەڕانەوە"],
+    "⇄": [SVG('<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>'), "گۆڕین"],
+    "＋": [SVG('<path d="M5 12h14"/><path d="M12 5v14"/>'), "زیادکردن"], "➕": [SVG('<path d="M5 12h14"/><path d="M12 5v14"/>'), "زیادکردن"],
+    "▦": [SVG('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/><path d="M15 3v18"/>'), ""],
+    "☺": [SVG('<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>'), ""],
+    "⧉": [SVG('<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>'), "کۆپی"],
+    "⏸": [SVG('<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>'), "ڕاگرتن"],
+    "⏹": [SVG('<rect x="5" y="5" width="14" height="14" rx="2"/>'), "وەستان"],
+    "⛶": [SVG('<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>'), "پڕ شاشە"],
+    "⏏": [SVG('<path d="m9 18 3-3 3 3"/><path d="M12 15v6"/><path d="M5 9h14L12 2z"/>'), "دەرکردن"],
+    "⌫": [SVG('<path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6"/><path d="m18 9-6 6"/>'), "سڕینەوە"],
+  };
+  const GN = {"چاپ": ["چاپ", "طباعة", "Print"], "داگرتن": ["داگرتن", "تنزيل", "Download"], "هاوردن": ["هاوردن", "استيراد", "Import"], "دەستکاری": ["دەستکاری", "تعديل", "Edit"], "داخستن": ["داخستن", "إغلاق", "Close"], "سڕینەوە": ["سڕینەوە", "حذف", "Delete"], "نەخێر": ["نەخێر", "لا", "No"], "لیست": ["لیست", "القائمة", "Menu"], "گەڕان": ["گەڕان", "بحث", "Search"], "نوێکردنەوە": ["نوێکردنەوە", "تحديث", "Refresh"], "گەڕاندنەوە": ["گەڕاندنەوە", "استعادة", "Restore"], "گەڕانەوە": ["گەڕانەوە", "رجوع", "Back"], "گۆڕین": ["گۆڕین", "تبديل", "Swap"], "زیادکردن": ["زیادکردن", "إضافة", "Add"], "کۆپی": ["کۆپی", "نسخ", "Copy"], "ڕاگرتن": ["ڕاگرتن", "إيقاف مؤقت", "Pause"], "وەستان": ["وەستان", "إيقاف", "Stop"], "پڕ شاشە": ["پڕ شاشە", "ملء الشاشة", "Full screen"], "دەرکردن": ["دەرکردن", "إخراج", "Eject"]};
+  const GRX = new RegExp("[" + Object.keys(G).join("") + "]"), GSPLIT = new RegExp("([" + Object.keys(G).join("") + "])");
+  const ZONE = "button, a, th, summary, label, .chip, .tab, .seg > *, .kpi small, h1, h2, h3, h4";
+  const gName = (k) => { const n = G[k] && G[k][1]; if (!n) return ""; const t = GN[n]; return t ? t[lang() + 1] : n; };
+  const glyphify = (root) => {
+    if (!root || window.SHOVA_VERSION || root.nodeType !== 1) return;
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (GRX.test(n.nodeValue) ? 1 : 3) }), todo = [];
+    let n; while ((n = w.nextNode())) { const el = n.parentElement; if (el && !el.closest("input, textarea, select, option, script, style, #print-area, .sh-g-skip, .sp-doc, .rcpt, .spv, .pd-prev") && el.closest(ZONE)) todo.push(n); }
+    for (const t of todo) {
+      const f = document.createDocumentFragment();
+      for (const p of t.nodeValue.split(GSPLIT)) { if (!p) continue; if (G[p]) { const sp = document.createElement("span"); sp.className = "sh-gw"; sp.innerHTML = G[p][0]; sp.dataset.g = p; f.appendChild(sp); } else f.appendChild(document.createTextNode(p)); }
+      const host = t.parentElement.closest("button, a"); t.replaceWith(f);
+      if (host && !host.getAttribute("aria-label")) { const txt = host.textContent.replace(/\s+/g, "").trim(), g = host.querySelector(".sh-gw"); if (!txt && g) { const nm = gName(g.dataset.g); if (nm) { host.setAttribute("aria-label", nm); if (!host.title) host.title = nm; } } }
+    }
+  };
+  const NEG = /(^|[\s(:·])(-\d[\d,٬.]*)/g;
+  const fixMinus = (root) => {
+    if (!root || window.SHOVA_VERSION || root.nodeType !== 1 || document.documentElement.dir !== "rtl") return;
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (/(^|[\s(:·])-\d/.test(n.nodeValue) && !n.nodeValue.includes("\u2066") ? 1 : 3) });
+    const todo = []; let n; while ((n = w.nextNode())) { const el = n.parentElement; if (el && !el.closest("input, textarea, select, option, script, style, svg, code, pre, [contenteditable]")) todo.push(n); }
+    for (const t of todo) t.nodeValue = t.nodeValue.replace(NEG, (m, a, b) => a + "\u2066" + b + "\u2069");
+  };
+
   const HOOKS = [];
   let queued = false; const pending = new Set();
   const flush = () => {
     queued = false; const li = lang(); const nodes = [...pending]; pending.clear();
-    for (const n of nodes) { if (!n.isConnected) continue; if (li >= 0) walk(n, li); if (n.nodeType === 1) { hideForeign(n); nameIcons(n); } }
+    for (const n of nodes) { if (!n.isConnected) continue; if (li >= 0) walk(n, li); if (n.nodeType === 1) { hideForeign(n); glyphify(n); nameIcons(n); fixMinus(n); } }
     onlinePill(); HOOKS.forEach((f) => { try { f(); } catch (e) { console.warn(e); } });
   };
   const queue = (n) => { pending.add(n); if (!queued) { queued = true; requestAnimationFrame(flush); } };
@@ -105,7 +155,7 @@ if (!window.kayaFix) {
     addEventListener("online", () => { pillChecked = 0; onlinePill(); });
   };
   window.kayaFix = {
-    version: "21.8.1",
+    version: "21.9.0",
     add: (txt) => { add(txt); if (document.body) queue(document.body); },
     hide: (routes, tools) => { HIDE.push(...(routes || [])); HIDE_TOOLS.push(...(tools || [])); if (document.body) queue(document.body); },
     onRender: (fn) => HOOKS.push(fn),
