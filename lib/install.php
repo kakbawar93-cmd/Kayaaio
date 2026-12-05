@@ -32,11 +32,22 @@ function sec_install(): array {
         if (str_contains($s, '# Kaya Security Layer')) return $s;
         return $s . "\n# Kaya Security Layer\n<IfModule mod_headers.c>\n  Header always set Strict-Transport-Security \"max-age=31536000\"\n  Header always set Cross-Origin-Opener-Policy \"same-origin-allow-popups\"\n  Header always set Content-Security-Policy \"frame-ancestors 'self'; object-src 'none'; base-uri 'self'\"\n</IfModule>\n<FilesMatch \"^(sec\\.key|.*\\.sectmp)$\">\n  Require all denied\n</FilesMatch>\n";
     });
-    // 4) public legal pages at the site root (Google / Meta / Apple ask for these links)
+    // 4) offline service worker: never cache the Security Center / sign-in pages as the app shell
+    $patch('sw.js', fn(string $s) => str_contains($s, '"/sec/"') ? $s : str_replace('t.pathname.includes("/data/"))', 't.pathname.includes("/data/")||t.pathname.includes("/sec/"))', $s));
+    // 5) public legal pages at the site root (Google / Meta / Apple ask for these links)
     foreach (['privacy.html', 'terms.html', 'delete-account.html'] as $pg) {
         $src = dirname(__DIR__) . "/pages/$pg"; $dst = "$root/$pg";
         if (is_file($src) && @file_get_contents($dst) !== file_get_contents($src)) { copy($src, $dst); $done[$pg] = 'published'; } else $done[$pg] = 'already';
     }
+    $mv = 'sec:installed_ver';
+    if (val('SELECT 1 FROM meta WHERE k=?', [$mv])) q('UPDATE meta SET v=? WHERE k=?', [KAYA_SEC_VERSION, $mv]); else ins('meta', ['k' => $mv, 'v' => KAYA_SEC_VERSION]);
     audit('sec_installed', 'system', '', $done);
     return ['result' => $done, 'backup' => basename($bk), 'installed' => sec_installed()];
+}
+
+/** after the owner installed once, newer versions of this layer re-apply their (fixed, idempotent) patch by themselves */
+function sec_autoupdate(): void {
+    if (val("SELECT v FROM meta WHERE k='sec:installed_ver'") === KAYA_SEC_VERSION) return;
+    if (!sec_installed()) return;
+    try { sec_install(); } catch (Throwable $e) { error_log('[kaya-sec] autoupdate: ' . $e->getMessage()); }
 }

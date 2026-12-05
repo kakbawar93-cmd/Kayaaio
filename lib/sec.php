@@ -4,7 +4,7 @@
 // two-step verification (TOTP), encrypted secrets, device sessions. Loaded by api/index.php and /sec/api.php.
 declare(strict_types=1);
 
-const KAYA_SEC_VERSION = '1.0.0';
+const KAYA_SEC_VERSION = '1.0.1';
 
 /* ---------------- storage ---------------- */
 function sec_tables(): void {

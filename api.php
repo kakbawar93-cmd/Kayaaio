@@ -33,6 +33,7 @@ const SEC_BIND = '__Host-kaya_sso';
 try {
     if (function_exists('migrate')) migrate();
     sec_tables();
+    sec_autoupdate();
     switch ($a) {
         /* ---------- public ---------- */
         case 'providers':
