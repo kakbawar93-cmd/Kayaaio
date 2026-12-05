@@ -13,10 +13,10 @@
   --copper: #b87333; --copper-2: #d08a4a; --copper-soft: #f6e8db; --good: #1f8f62; --good-soft: #e2f4ec; --bad: #c8413a; --bad-soft: #fbe7e5; --warn: #b9791a; --warn-soft: #fbf0dc; --info: #2f6fc9; --info-soft: #e5eefb;
   --r: 14px; --r-sm: 10px; --sh: 0 1px 2px rgba(28,31,36,.05), 0 6px 22px rgba(28,31,36,.06); --sh-lg: 0 18px 60px rgba(28,31,36,.18);
   --side: 264px; --top: 60px; --gold: #c9a227;
-  --font: 'Vazirmatn', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font: 'Vazirmatn', system-ui, -apple-system, 'Segoe UI', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji', 'Noto Sans Symbols 2';
   color-scheme: light;
 }
-[dir=rtl] { --font: 'Vazirmatn', system-ui, 'Segoe UI', Tahoma, sans-serif; }
+[dir=rtl] { --font: 'Vazirmatn', system-ui, 'Segoe UI', Tahoma, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji', 'Noto Sans Symbols 2'; }
 h1, .kpi b, .code-big, .brand-lockup b { font-feature-settings: 'tnum'; }
 [data-theme=dark] {
   --bg: #111316; --panel: #1a1d22; --panel-2: #1f2328; --ink: #eef0f3; --ink-2: #c9cdd3; --muted: #8e949c; --line: #2b3037; --line-2: #24282e;

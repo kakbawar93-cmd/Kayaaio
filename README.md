@@ -141,6 +141,13 @@ Change them in **Admin → Roles** (permission matrix and max discount %).
 
 **21.1.1** — self-hosted fonts (no Google requests, fully offline), owner can **reset the demo company** (Admin → Companies) between client demos, exact IQD amount in the pay screen, gold items priced from the daily rate in the invoice editor, expired sessions cleaned on login, a revoked pass now shows the "access ended" screen.
 
+### 21.8.1 — shared polish and Print Studio for every edition
+Moved here from Kaya Barg so AIO and every edition built from it (Shova, Barg, Gold, Pharmacy …) get them:
+- **Arabic / English for Kurdish-only labels** in the Kaya Pro, print and pay screens (`assets/js/kaya-fix.js` + `kaya-i18n-data.js`, about 880 phrases). In English "،" becomes ",". Editions add words with `window.kayaFix.add()` and hide routes they do not use with `window.kayaFix.hide()`.
+- **Icons never show as blank boxes or "?"**: emoji / symbol fallback fonts; icon-only buttons get a name and tooltip.
+- **Login**: Enter signs in; the "Offline" pill checks the server and shows "Online".
+- **Print Studio** (`assets/js/kaya-print.js`, menu Settings → Print & receipt design, `#/printset`): header / footer, logo, colours, contacts, social links, QR, terms, signatures, live preview before printing, A4 / A5 / 80 mm / 58 mm. Saved in the `print_studio` setting. Editions with their own print studio keep theirs; editions can set defaults with `window.kayaPrintDefaults`.
+
 ### 21.8.0 — Kaya Pro: every upgrade from the Shova, Kaya Gold and Kaya Plus apps, now in AIO
 - **Simple / advanced mode** (switch in the top bar; the owner can lock staff to simple) with an easy home page and a phone bottom bar.
 - **Executive dashboard**, **debts & installments centre**, **finance centre**, **full audit trail** (who / when / what changed, with filters), **notification centre**.
