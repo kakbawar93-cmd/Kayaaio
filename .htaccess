@@ -1,7 +1,7 @@
 # Kaya Security Center
 Options -Indexes
 DirectoryIndex index.html
-<FilesMatch "\.(md|txt|json|sh|py)$">
+<FilesMatch "(\.(md|txt|json|sh|py)|^install-cli\.php)$">
   Require all denied
 </FilesMatch>
 <IfModule mod_headers.c>
